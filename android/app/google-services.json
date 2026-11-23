@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "306307819014",
+    "project_id": "thaqwahive-17f56",
+    "storage_bucket": "thaqwahive-17f56.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:306307819014:android:04fc6fd2e99f86e54e0587",
+        "android_client_info": {
+          "package_name": "com.thaqwa.hive"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDO8l8ej59Rh9hDoS-ak6IlojnlnyDjiFk"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

@@ -1,0 +1,233 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function profile() { return get(/databases/$(database)/documents/users/$(request.auth.uid)).data; }
+    function active() { return signedIn() && profile().active == true; }
+    function role() { return profile().role; }
+    function owner() { return active() && role() == 'Owner'; }
+    function manager() { return active() && role() in ['Owner', 'PM']; }
+    function sv(branch) { return active() && role() == 'SV' && profile().branch_id == branch; }
+    function canReadOrder(order) {
+      return manager() || sv(order.branch_id)
+        || (active() && role() == 'Driver' && order.get('driver_id', '') == request.auth.uid);
+    }
+    function stamped() {
+      return request.resource.data.updated_by == request.auth.uid
+        && request.resource.data.updated_at == request.time;
+    }
+    function revisionAdvanced() {
+      return request.resource.data.revision == resource.data.get('revision', 0) + 1 && stamped();
+    }
+    function validQty(field) {
+      return request.resource.data[field] is number && request.resource.data[field] >= 0;
+    }
+    function managerEditStamp() {
+      return request.resource.data.pm_edited == true
+        && request.resource.data.pm_edited_by == request.auth.uid
+        && request.resource.data.pm_edited_at == request.time
+        && request.resource.data.pm_edit_count == resource.data.get('pm_edit_count', 0) + 1;
+    }
+
+    match /users/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || manager());
+      allow create: if signedIn() && request.auth.uid == uid
+        && request.resource.data.email == request.auth.token.email
+        && ((request.auth.token.email == 'cdekhebat@gmail.com' && request.resource.data.role == 'Owner' && request.resource.data.active == true)
+          || (request.resource.data.role == 'SV' && request.resource.data.active == false && request.resource.data.branch_id == ''));
+      allow update: if owner() && request.resource.data.role in ['SV','PM','Driver','Owner']
+        && (uid != request.auth.uid || (request.resource.data.role == 'Owner' && request.resource.data.active == true));
+    }
+    match /device_tokens/{id} {
+      allow create: if active()
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.token is string
+        && request.resource.data.token.size() > 0
+        && request.resource.data.platform is string
+        && request.resource.data.active == true
+        && request.resource.data.updated_at == request.time;
+      allow read, delete: if active() && resource.data.uid == request.auth.uid;
+      allow update: if active()
+        && resource.data.uid == request.auth.uid
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.token is string
+        && request.resource.data.token.size() > 0
+        && request.resource.data.platform is string
+        && request.resource.data.active == true
+        && request.resource.data.updated_at == request.time
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['token','platform','active','updated_at']);
+    }
+    match /notifications/{id} {
+      allow read: if active() && resource.data.recipient_uid == request.auth.uid;
+      allow update: if active()
+        && resource.data.recipient_uid == request.auth.uid
+        && request.resource.data.recipient_uid == request.auth.uid
+        && request.resource.data.read_at == request.time
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read_at']);
+    }
+    match /branches/{id} { allow read: if active(); allow write: if owner(); }
+    match /categories/{id} { allow read: if active(); allow write: if owner(); }
+    match /suppliers/{id} { allow read: if active(); allow write: if owner(); }
+    match /items/{id} { allow read: if active(); allow write: if manager(); }
+
+    match /branch_orders/{id} {
+      allow get: if manager();
+      allow create: if owner() && request.resource.data.get('demo',false) == true && request.resource.data.branch_id == 'DEMO_BRANCH';
+      allow get: if active() && role() == 'SV' && !exists(/databases/$(database)/documents/branch_orders/$(id));
+      allow read: if active() && canReadOrder(resource.data);
+      allow create: if sv(request.resource.data.branch_id)
+        && request.resource.data.supervisor_id == request.auth.uid
+        && request.resource.data.status == 'pending'
+        && request.resource.data.revision == 0;
+      allow update: if active() && revisionAdvanced()
+        && request.resource.data.branch_id == resource.data.branch_id
+        && request.resource.data.supervisor_id == resource.data.supervisor_id
+        && (
+          (sv(resource.data.branch_id)
+            && (resource.data.status == 'pending'
+                && request.resource.data.status in ['pending','cancelled']
+                && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['revision','status','updated_at','updated_by','note'])))
+          || (manager()
+            && ((resource.data.status == 'pending' && request.resource.data.status == 'verified')
+              || (resource.data.status == 'pending'
+                && request.resource.data.status == 'rejected'
+                && request.resource.data.rejection_reason is string
+                && request.resource.data.rejection_reason.size() > 0)
+              || (resource.data.status == 'verified'
+                && request.resource.data.status == 'assigned'
+                && request.resource.data.driver_id is string
+                && request.resource.data.driver_id.size() > 0
+                && get(/databases/$(database)/documents/users/$(request.resource.data.driver_id)).data.role == 'Driver'
+                && get(/databases/$(database)/documents/users/$(request.resource.data.driver_id)).data.active == true)
+              || (request.resource.data.status == resource.data.status && managerEditStamp()))
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['revision','status','updated_at','updated_by','note','driver_id','rejection_reason','pm_edited','pm_edited_by','pm_edited_at','pm_edit_count'])
+          )
+          || (role() == 'Driver' && resource.data.get('driver_id','') == request.auth.uid
+            && ((resource.data.status == 'assigned' && request.resource.data.status == 'collected')
+              || (resource.data.status == 'collected' && request.resource.data.status == 'completed'))
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['revision','status','updated_at','updated_by','note','payment'])
+            && request.resource.data.payment is number && request.resource.data.payment >= 0)
+        );
+      match /events/{event} {
+        allow read: if active() && canReadOrder(get(/databases/$(database)/documents/branch_orders/$(id)).data);
+        allow create: if active()
+          && canReadOrder(getAfter(/databases/$(database)/documents/branch_orders/$(id)).data)
+          && request.resource.data.actor == request.auth.uid
+          && request.resource.data.at == request.time
+          && request.resource.data.revision == getAfter(/databases/$(database)/documents/branch_orders/$(id)).data.revision
+          && (getAfter(/databases/$(database)/documents/branch_orders/$(id)).data.revision
+                == get(/databases/$(database)/documents/branch_orders/$(id)).data.get('revision',0)+1
+            || getAfter(/databases/$(database)/documents/branch_orders/$(id)).data.revision
+                == get(/databases/$(database)/documents/branch_orders/$(id)).data.revision);
+      }
+      match /issues/{issue} {
+        allow read: if active() && canReadOrder(get(/databases/$(database)/documents/branch_orders/$(id)).data);
+        allow create: if active() && role() == 'Driver'
+          && get(/databases/$(database)/documents/branch_orders/$(id)).data.get('driver_id','') == request.auth.uid
+          && get(/databases/$(database)/documents/branch_orders/$(id)).data.status in ['assigned','collected','completed']
+          && request.resource.data.reported_by == request.auth.uid
+          && request.resource.data.order_id == id
+          && request.resource.data.type in ['Shortage','Damaged','Unavailable','Delivery','Other']
+          && request.resource.data.details is string && request.resource.data.details.size() > 0
+          && request.resource.data.affected_quantity is number && request.resource.data.affected_quantity >= 0
+          && request.resource.data.status == 'open'
+          && request.resource.data.created_at == request.time;
+      }
+    }
+
+    match /order_items/{id} {
+      allow create: if owner() && request.resource.data.get('demo',false) == true
+        && request.resource.data.branch_id == 'DEMO_BRANCH'
+        && getAfter(/databases/$(database)/documents/branch_orders/$(request.resource.data.branch_order_id)).data.get('demo',false) == true;
+      function beforeOrder() { return get(/databases/$(database)/documents/branch_orders/$(resource.data.branch_order_id)).data; }
+      function afterOrder() { return getAfter(/databases/$(database)/documents/branch_orders/$(resource.data.branch_order_id)).data; }
+      function changesOnly(field) {
+        return request.resource.data.diff(resource.data).affectedKeys().hasOnly([field,'updated_by','updated_at']) && validQty(field) && stamped();
+      }
+      function approvalChanges() {
+        return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['approved_qty','unit_type','rejection_reason','updated_by','updated_at'])
+          && validQty('approved_qty') && stamped()
+          && request.resource.data.unit_type is string && request.resource.data.unit_type.size() > 0
+          && request.resource.data.rejection_reason is string
+          && ((request.resource.data.approved_qty > 0 && request.resource.data.rejection_reason == '')
+            || (request.resource.data.approved_qty == 0 && request.resource.data.rejection_reason.size() > 0));
+      }
+      function purchaseChanges() {
+        return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['collected_qty','collected_unit','purchase_confirmed','updated_by','updated_at'])
+          && validQty('collected_qty') && stamped()
+          && request.resource.data.purchase_confirmed == true
+          && request.resource.data.collected_unit is string && request.resource.data.collected_unit.size() > 0;
+      }
+      function deliveryChanges() {
+        return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['delivered_qty','delivered_unit','delivery_confirmed','updated_by','updated_at'])
+          && validQty('delivered_qty') && stamped()
+          && request.resource.data.delivery_confirmed == true
+          && request.resource.data.delivered_unit is string && request.resource.data.delivered_unit.size() > 0;
+      }
+      function managerItemChanges() {
+        return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['approved_qty','unit_type','rejection_reason','updated_by','updated_at'])
+          && validQty('approved_qty') && stamped()
+          && request.resource.data.unit_type is string && request.resource.data.unit_type.size() > 0
+          && request.resource.data.rejection_reason is string
+          && ((request.resource.data.approved_qty > 0 && request.resource.data.rejection_reason == '')
+            || (request.resource.data.approved_qty == 0 && request.resource.data.rejection_reason.size() > 0));
+      }
+      allow read: if active() && (manager() || sv(resource.data.branch_id)
+        || (role() == 'Driver' && beforeOrder().get('driver_id','') == request.auth.uid));
+      allow create: if sv(request.resource.data.branch_id)
+        && getAfter(/databases/$(database)/documents/branch_orders/$(request.resource.data.branch_order_id)).data.branch_id == request.resource.data.branch_id
+        && getAfter(/databases/$(database)/documents/branch_orders/$(request.resource.data.branch_order_id)).data.status == 'pending'
+        && (!exists(/databases/$(database)/documents/branch_orders/$(request.resource.data.branch_order_id))
+          || (getAfter(/databases/$(database)/documents/branch_orders/$(request.resource.data.branch_order_id)).data.revision == get(/databases/$(database)/documents/branch_orders/$(request.resource.data.branch_order_id)).data.get('revision',0)+1
+            && getAfter(/databases/$(database)/documents/branch_orders/$(request.resource.data.branch_order_id)).data.updated_by == request.auth.uid))
+        && validQty('requested_qty')
+        && request.resource.data.approved_qty == 0
+        && request.resource.data.collected_qty == 0 && request.resource.data.delivered_qty == 0;
+      allow create: if manager()
+        && getAfter(/databases/$(database)/documents/branch_orders/$(request.resource.data.branch_order_id)).data.branch_id == request.resource.data.branch_id
+        && getAfter(/databases/$(database)/documents/branch_orders/$(request.resource.data.branch_order_id)).data.revision == get(/databases/$(database)/documents/branch_orders/$(request.resource.data.branch_order_id)).data.get('revision',0)+1
+        && getAfter(/databases/$(database)/documents/branch_orders/$(request.resource.data.branch_order_id)).data.status == get(/databases/$(database)/documents/branch_orders/$(request.resource.data.branch_order_id)).data.status
+        && getAfter(/databases/$(database)/documents/branch_orders/$(request.resource.data.branch_order_id)).data.pm_edited == true
+        && getAfter(/databases/$(database)/documents/branch_orders/$(request.resource.data.branch_order_id)).data.pm_edited_by == request.auth.uid
+        && getAfter(/databases/$(database)/documents/branch_orders/$(request.resource.data.branch_order_id)).data.pm_edited_at == request.time
+        && validQty('requested_qty') && validQty('approved_qty')
+        && request.resource.data.collected_qty == 0
+        && request.resource.data.delivered_qty == 0;
+      allow update: if active()
+        && afterOrder().revision == beforeOrder().get('revision',0)+1
+        && (
+          (sv(resource.data.branch_id) && beforeOrder().branch_id == resource.data.branch_id
+            && beforeOrder().status == 'pending' && afterOrder().status == 'pending' && changesOnly('requested_qty'))
+          || (manager() && beforeOrder().status == 'pending' && afterOrder().status == 'verified' && approvalChanges())
+          || (manager() && afterOrder().status == beforeOrder().status
+            && afterOrder().pm_edited == true
+            && afterOrder().pm_edited_by == request.auth.uid
+            && afterOrder().pm_edited_at == request.time
+            && managerItemChanges())
+          || (role() == 'Driver' && beforeOrder().get('driver_id','') == request.auth.uid
+            && ((beforeOrder().status == 'assigned' && afterOrder().status == 'collected'
+                && ((changesOnly('collected_qty') && request.resource.data.collected_qty == resource.data.approved_qty)
+                  || purchaseChanges()))
+              || (beforeOrder().status == 'collected' && afterOrder().status == 'completed'
+                && ((changesOnly('delivered_qty') && request.resource.data.delivered_qty == resource.data.collected_qty)
+                  || deliveryChanges()))))
+        );
+    }
+    match /daily_transactions/{id} {
+      allow get: if owner();
+      allow create: if owner() && request.resource.data.get('demo',false) == true && request.resource.data.branch_id == 'DEMO_BRANCH';
+      allow get: if active() && role() == 'SV' && !exists(/databases/$(database)/documents/daily_transactions/$(id));
+      allow read: if owner() || sv(resource.data.branch_id);
+      allow create: if sv(request.resource.data.branch_id)
+        && request.resource.data.supervisor_id == request.auth.uid
+        && request.resource.data.total_sales is number && request.resource.data.total_sales >= 0
+        && request.resource.data.shifts is map
+        && request.resource.data.shifts.keys().hasAll(['Morning','Afternoon','Night'])
+        && id == request.resource.data.branch_id + '_' + request.resource.data.date
+        && request.resource.data.filled_at == request.time;
+    }
+    match /purchase_lists/{id} { allow read, write: if manager(); }
+    match /purchase_list_items/{id} { allow read, write: if manager(); }
+  }
+}
