@@ -1,6 +1,8 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import '../../models/app_user.dart';
+import '../../data/pasar_suppliers.dart';
+import '../../core/branch_label.dart';
 
 class AdminManagementScreen extends StatefulWidget {
   const AdminManagementScreen({super.key, required this.user, this.database});
@@ -21,6 +23,116 @@ class _AdminManagementScreenState extends State<AdminManagementScreen> {
     db = widget.database ?? FirebaseFirestore.instance;
   }
 
+  Future<void> _showStaffDetails(
+    DocumentSnapshot<Map<String, dynamic>> doc,
+  ) async {
+    final data = doc.data() ?? {};
+    final branchId = '${data['branch_id'] ?? ''}';
+    String branch = branchId.isEmpty ? 'Not assigned' : branchId;
+    if (branchId.isNotEmpty) {
+      try {
+        final branchDoc = await db.collection('branches').doc(branchId).get();
+        if (branchDoc.exists) {
+          branch = branchDisplayName(branchDoc.data()!, branchId);
+        }
+      } catch (_) {
+        /* Keep the saved branch ID if the name cannot be loaded. */
+      }
+    }
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Staff details'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (final entry in <String, String>{
+                'Name': '${data['name'] ?? ''}',
+                'Email': '${data['email'] ?? ''}',
+                'Phone': '${data['phone'] ?? ''}',
+                'Role': '${data['role'] ?? ''}',
+                'Branch': branch,
+                'Status': data['active'] == true
+                    ? 'Active'
+                    : 'Awaiting approval / inactive',
+                if ('${data['driver_code'] ?? ''}'.isNotEmpty)
+                  'Driver code': '${data['driver_code']}',
+              }.entries)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        entry.key,
+                        style: Theme.of(context).textTheme.labelMedium,
+                      ),
+                      Text(entry.value.isEmpty ? 'Not provided' : entry.value),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _removeStaff(DocumentSnapshot<Map<String, dynamic>> doc) async {
+    final data = doc.data() ?? {};
+    if (doc.id == widget.user.uid || data['role'] == 'Owner') return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Remove staff access?'),
+        content: Text(
+          'Remove ${data['name'] ?? 'this staff member'} from the staff list and block their app access? Their Firebase sign-in account and existing orders will remain. The same email cannot be registered again until the sign-in account is deleted separately.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Remove access'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => saving = true);
+    try {
+      await doc.reference.update({
+        'active': false,
+        'deleted': true,
+        'updated_at': FieldValue.serverTimestamp(),
+      });
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('Staff access removed.')));
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not remove staff access: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => saving = false);
+    }
+  }
+
   Future<void> _edit([DocumentSnapshot<Map<String, dynamic>>? doc]) async {
     final data = doc?.data() ?? <String, dynamic>{};
     final categoryOptions = <String>{'${data['category'] ?? 'Uncategorized'}'};
@@ -39,7 +151,7 @@ class _AdminManagementScreenState extends State<AdminManagementScreen> {
       if (collection == 'users') {
         final result = await db.collection('branches').get();
         for (final d in result.docs.where((d) => d.data()['active'] != false)) {
-          branches[d.id] = '${d.data()['name']}';
+          branches[d.id] = branchDisplayName(d.data(), d.id);
         }
       }
     } catch (e) {
@@ -54,7 +166,7 @@ class _AdminManagementScreenState extends State<AdminManagementScreen> {
     final fields = switch (collection) {
       'items' => ['name', 'category', 'unit_type'],
       'users' => ['name', 'branch_id', 'driver_code'],
-      'branches' => ['name', 'location'],
+      'branches' => ['name', 'short_name', 'number', 'location'],
       'suppliers' => ['location'],
       'categories' => ['name'],
       _ => ['name', 'location'],
@@ -65,6 +177,10 @@ class _AdminManagementScreenState extends State<AdminManagementScreen> {
     };
     String role = '${data['role'] ?? 'SV'}',
         supplier = '${data['supplier'] ?? 'Pasar'}';
+    String? pasarSupplier = data['pasar_supplier'] as String?;
+    String adminStoreSection = data['admin_store_section'] == 'Inji Store'
+        ? 'Inji Store'
+        : 'Thaqwa Store';
     bool active = data['active'] as bool? ?? true;
     final form = GlobalKey<FormState>();
     final result = await showDialog<Map<String, dynamic>>(
@@ -99,6 +215,8 @@ class _AdminManagementScreenState extends State<AdminManagementScreen> {
                                 'unit_type' => 'Unit',
                                 'branch_id' => 'Branch ID',
                                 'driver_code' => 'Driver code',
+                                'short_name' => 'Short name',
+                                'number' => 'Branch number',
                                 _ => f[0].toUpperCase() + f.substring(1),
                               },
                             ),
@@ -161,7 +279,46 @@ class _AdminManagementScreenState extends State<AdminManagementScreen> {
                           })
                             DropdownMenuItem(value: s, child: Text(s)),
                         ],
-                        onChanged: (v) => supplier = v!,
+                        onChanged: (v) => update(() => supplier = v!),
+                      ),
+                    if (collection == 'items' && supplier == 'Pasar')
+                      DropdownButtonFormField<String>(
+                        initialValue: pasarSupplierNames.contains(pasarSupplier)
+                            ? pasarSupplier
+                            : null,
+                        isExpanded: true,
+                        decoration: const InputDecoration(
+                          labelText: 'Pasar supplier',
+                        ),
+                        items: [
+                          for (final name in pasarSupplierNames)
+                            DropdownMenuItem(
+                              value: name,
+                              child: Text(
+                                name,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                        ],
+                        onChanged: (v) => update(() => pasarSupplier = v),
+                        validator: (v) =>
+                            v == null ? 'Select a Pasar supplier' : null,
+                      ),
+                    if (collection == 'items' && supplier == 'Admin Store')
+                      DropdownButtonFormField<String>(
+                        initialValue: adminStoreSection,
+                        decoration: const InputDecoration(
+                          labelText: 'Admin Store list',
+                        ),
+                        items: [
+                          for (final section in ['Thaqwa Store', 'Inji Store'])
+                            DropdownMenuItem(
+                              value: section,
+                              child: Text(section),
+                            ),
+                        ],
+                        onChanged: (value) =>
+                            update(() => adminStoreSection = value!),
                       ),
                     if (collection == 'users')
                       DropdownButtonFormField<String>(
@@ -202,6 +359,10 @@ class _AdminManagementScreenState extends State<AdminManagementScreen> {
                   'active': active,
                   if (collection == 'users') 'role': role,
                   if (collection == 'items') 'supplier': supplier,
+                  if (collection == 'items' && supplier == 'Pasar')
+                    'pasar_supplier': pasarSupplier,
+                  if (collection == 'items' && supplier == 'Admin Store')
+                    'admin_store_section': adminStoreSection,
                 });
               },
               child: const Text('Save'),
@@ -330,6 +491,8 @@ class _AdminManagementScreenState extends State<AdminManagementScreen> {
                   snapshot.data!.docs
                       .where(
                         (d) =>
+                            (collection != 'users' ||
+                                d.data()['deleted'] != true) &&
                             '${d.data()['name']} ${d.data()['email']} ${d.data()['supplier']} ${d.id}'
                                 .toLowerCase()
                                 .contains(query),
@@ -363,9 +526,12 @@ class _AdminManagementScreenState extends State<AdminManagementScreen> {
                   final x = d.data();
                   return ListTile(
                     title: Text('${x['name'] ?? d.id}'),
+                    onTap: collection == 'users'
+                        ? () => _showStaffDetails(d)
+                        : null,
                     subtitle: Text(
                       collection == 'users'
-                          ? '${x['role']} / ${x['branch_id']} / ${x['email']}'
+                          ? '${x['email'] ?? ''}'
                           : collection == 'items'
                           ? '${x['category']} / ${x['supplier']} / ${x['unit_type']}'
                           : d.id,
@@ -376,22 +542,46 @@ class _AdminManagementScreenState extends State<AdminManagementScreen> {
                           : Icons.check_circle_outline,
                     ),
                     trailing: collection == 'users'
-                        ? OutlinedButton.icon(
-                            style: OutlinedButton.styleFrom(
-                              minimumSize: const Size(0, 40),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
+                        ? Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              OutlinedButton.icon(
+                                style: OutlinedButton.styleFrom(
+                                  minimumSize: const Size(0, 40),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                  ),
+                                ),
+                                onPressed: saving ? null : () => _edit(d),
+                                icon: Icon(
+                                  x['active'] == true
+                                      ? Icons.manage_accounts_outlined
+                                      : Icons.how_to_reg_outlined,
+                                ),
+                                label: Text(
+                                  x['active'] == true ? 'Edit role' : 'Approve',
+                                ),
                               ),
-                            ),
-                            onPressed: saving ? null : () => _edit(d),
-                            icon: Icon(
-                              x['active'] == true
-                                  ? Icons.manage_accounts_outlined
-                                  : Icons.how_to_reg_outlined,
-                            ),
-                            label: Text(
-                              x['active'] == true ? 'Edit role' : 'Approve',
-                            ),
+                              PopupMenuButton<String>(
+                                tooltip: 'Staff options',
+                                onSelected: (value) {
+                                  if (value == 'details') _showStaffDetails(d);
+                                  if (value == 'remove') _removeStaff(d);
+                                },
+                                itemBuilder: (context) => [
+                                  const PopupMenuItem(
+                                    value: 'details',
+                                    child: Text('View details'),
+                                  ),
+                                  if (d.id != widget.user.uid &&
+                                      x['role'] != 'Owner')
+                                    const PopupMenuItem(
+                                      value: 'remove',
+                                      child: Text('Remove staff access'),
+                                    ),
+                                ],
+                              ),
+                            ],
                           )
                         : IconButton(
                             tooltip: 'Edit',

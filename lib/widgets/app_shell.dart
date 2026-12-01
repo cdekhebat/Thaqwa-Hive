@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
-import '../core/app_theme.dart';
 import '../core/responsive.dart';
+import 'appearance_settings.dart';
 
 class AppShell extends StatelessWidget {
   const AppShell({
@@ -29,13 +29,16 @@ class AppShell extends StatelessWidget {
             Text(title, style: const TextStyle(fontWeight: FontWeight.w700)),
             Text(
               subtitle,
-              style: const TextStyle(fontSize: 12, color: AppColors.muted),
+              style: TextStyle(
+                fontSize: 12,
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
             ),
           ],
         ),
         actions: [
           ...actions,
-          IconButton(onPressed: onLogout, icon: const Icon(Icons.logout)),
+          SettingsButton(onLogout: onLogout),
         ],
       ),
       body: ResponsiveContent(child: child),

@@ -1,7 +1,8 @@
+import 'package:lucide_icons/lucide_icons.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
+import '../../core/page_restore_observer.dart';
 
-import '../../core/app_theme.dart';
 import '../../models/app_notification.dart';
 import '../../models/app_user.dart';
 import '../../services/app_notification_service.dart';
@@ -48,7 +49,7 @@ class NotificationCenterScreen extends StatelessWidget {
                   alignment: Alignment.centerRight,
                   child: TextButton.icon(
                     onPressed: () => service.markAllRead(user, notifications),
-                    icon: const Icon(Icons.done_all),
+                    icon: const Icon(LucideIcons.checkCheck),
                     label: const Text('Mark all read'),
                   ),
                 ),
@@ -61,18 +62,20 @@ class NotificationCenterScreen extends StatelessWidget {
                     final notification = notifications[index];
                     return Material(
                       color: notification.isRead
-                          ? Colors.white
-                          : AppColors.paleGreen,
+                          ? Theme.of(context).colorScheme.surface
+                          : Theme.of(
+                              context,
+                            ).colorScheme.surfaceContainerHighest,
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(8),
-                        side: const BorderSide(color: AppColors.line),
+                        side: BorderSide(color: Theme.of(context).dividerColor),
                       ),
                       child: ListTile(
                         leading: Icon(
                           notification.isRead
-                              ? Icons.notifications_none
-                              : Icons.notifications_active_outlined,
-                          color: AppColors.green,
+                              ? LucideIcons.bell
+                              : LucideIcons.bellRing,
+                          color: Theme.of(context).colorScheme.primary,
                         ),
                         title: Text(
                           notification.title,
@@ -85,7 +88,7 @@ class NotificationCenterScreen extends StatelessWidget {
                         subtitle: Text(notification.body),
                         trailing: notification.orderId.isEmpty
                             ? null
-                            : const Icon(Icons.chevron_right),
+                            : const Icon(LucideIcons.chevronRight),
                         onTap: () async {
                           await service.markRead(user, notification.id);
                           if (!context.mounted ||
@@ -94,6 +97,9 @@ class NotificationCenterScreen extends StatelessWidget {
                           }
                           await Navigator.of(context).push(
                             MaterialPageRoute(
+                              settings: rememberedPage('order', {
+                                'id': notification.orderId,
+                              }),
                               builder: (_) => OrderWorkspaceScreen(
                                 user: user,
                                 orderId: notification.orderId,

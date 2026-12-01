@@ -43,8 +43,8 @@ class OrderSubmittedScreen extends StatelessWidget {
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  orderId,
-                  style: const TextStyle(color: Color(0xFFD7F1E2)),
+                  '${lines.length} items submitted for review',
+                  style: const TextStyle(color: Color(0xFFF0DDD0)),
                   overflow: TextOverflow.ellipsis,
                 ),
               ],
@@ -84,8 +84,8 @@ class _SupplierTable extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       decoration: BoxDecoration(
-        color: Colors.white,
-        border: Border.all(color: AppColors.line),
+        color: Theme.of(context).colorScheme.surface,
+        border: Border.all(color: Theme.of(context).dividerColor),
         borderRadius: BorderRadius.circular(8),
       ),
       child: Column(
@@ -104,15 +104,20 @@ class _TableHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const Padding(
-      padding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+    final style = TextStyle(
+      color: Theme.of(context).colorScheme.onSurfaceVariant,
+      fontSize: 11,
+      fontWeight: FontWeight.w900,
+    );
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       child: Row(
         children: [
-          SizedBox(width: 30, child: Text('NO', style: _headerStyle)),
-          Expanded(flex: 3, child: Text('ITEM', style: _headerStyle)),
-          Expanded(child: Text('UNIT', style: _headerStyle)),
+          SizedBox(width: 30, child: Text('NO', style: style)),
+          Expanded(flex: 3, child: Text('ITEM', style: style)),
+          Expanded(child: Text('UNIT', style: style)),
           Expanded(
-            child: Text('QTY', textAlign: TextAlign.right, style: _headerStyle),
+            child: Text('QTY', textAlign: TextAlign.right, style: style),
           ),
         ],
       ),
@@ -150,9 +155,3 @@ class _TableLine extends StatelessWidget {
     );
   }
 }
-
-const _headerStyle = TextStyle(
-  color: AppColors.muted,
-  fontSize: 11,
-  fontWeight: FontWeight.w900,
-);

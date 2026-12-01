@@ -38,9 +38,13 @@ dependencies:
   firebase_auth: ^6.5.4
   cloud_firestore: ^6.6.0
   excel: 4.0.6
+  pdf: ^3.11.3
+  web: ^1.1.1
   share_plus: 11.1.0
   firebase_messaging: ^16.7.0
   flutter_local_notifications: ^22.3.1
+  file_picker: ^10.2.4
+  lucide_icons: ^0.257.0
 
 dev_dependencies:
   flutter_test:
@@ -64,6 +68,17 @@ flutter:
   # included with your application, so that you can use the icons in
   # the material Icons class.
   uses-material-design: true
+  fonts:
+    - family: Inter
+      fonts:
+        - asset: assets/fonts/Inter.ttf
+    - family: PlusJakartaSans
+      fonts:
+        - asset: assets/fonts/PlusJakartaSans.ttf
+  assets:
+    - assets/branding/thaqwa_malaysia.png
+    - assets/fonts/Roboto-Regular.ttf
+    - assets/fonts/Roboto-Medium.ttf
 
   # To add assets to your application, add an assets section, like this:
   # assets:

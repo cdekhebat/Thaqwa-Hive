@@ -30,7 +30,12 @@ class AuthService {
     return _auth.signInWithEmailAndPassword(email: email, password: password);
   }
 
-  Future<void> signUp(String email, String password) async {
+  Future<void> signUp(
+    String email,
+    String password, {
+    required String name,
+    required String phone,
+  }) async {
     final result = await _auth.createUserWithEmailAndPassword(
       email: email,
       password: password,
@@ -39,16 +44,25 @@ class AuthService {
     if (user == null) return;
     final normalized = email.trim().toLowerCase();
     final isAdmin = normalized == adminEmail;
-    await _db.collection('users').doc(user.uid).set({
-      'email': normalized,
-      'name': isAdmin ? 'Thaqwa Hive Admin' : normalized,
-      'role': isAdmin ? 'Owner' : 'SV',
-      'branch_id': '',
-      'driver_code': '',
-      'phone': '',
-      'active': isAdmin,
-      'created_at': FieldValue.serverTimestamp(),
-    }, SetOptions(merge: true));
+    try {
+      await _db.collection('users').doc(user.uid).set({
+        'email': normalized,
+        'name': name.trim(),
+        'role': isAdmin ? 'Owner' : 'SV',
+        'branch_id': '',
+        'driver_code': '',
+        'phone': phone.trim(),
+        'active': isAdmin,
+        'created_at': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+    } catch (_) {
+      try {
+        await user.delete();
+      } catch (_) {
+        /* The account may require manual cleanup. */
+      }
+      rethrow;
+    }
   }
 
   Future<void> logout() async {

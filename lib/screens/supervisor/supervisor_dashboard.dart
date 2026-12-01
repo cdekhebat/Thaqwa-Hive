@@ -1,4 +1,8 @@
+import 'package:lucide_icons/lucide_icons.dart';
+import 'dart:async';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
+import '../../core/page_restore_observer.dart';
 
 import '../../models/app_user.dart';
 import '../../services/auth_service.dart';
@@ -20,6 +24,7 @@ class SupervisorDashboard extends StatefulWidget {
     required this.itemService,
     required this.orderService,
     required this.dailyTransactionService,
+    this.database,
   });
 
   final AppUser user;
@@ -27,6 +32,7 @@ class SupervisorDashboard extends StatefulWidget {
   final ItemService itemService;
   final OrderService orderService;
   final DailyTransactionService dailyTransactionService;
+  final FirebaseFirestore? database;
 
   @override
   State<SupervisorDashboard> createState() => _SupervisorDashboardState();
@@ -34,6 +40,24 @@ class SupervisorDashboard extends StatefulWidget {
 
 class _SupervisorDashboardState extends State<SupervisorDashboard> {
   final dismissedVerifiedOrders = <String>{};
+  StreamSubscription<String>? branchSubscription;
+  String? branchLabel;
+
+  @override
+  void initState() {
+    super.initState();
+    branchSubscription = widget.itemService
+        .branchLabel(widget.user.branchId)
+        .listen((label) {
+          if (mounted) setState(() => branchLabel = label);
+        }, onError: (_) {});
+  }
+
+  @override
+  void dispose() {
+    branchSubscription?.cancel();
+    super.dispose();
+  }
 
   void _dismissVerified(Iterable<String> orderIds) {
     setState(() => dismissedVerifiedOrders.addAll(orderIds));
@@ -43,9 +67,9 @@ class _SupervisorDashboardState extends State<SupervisorDashboard> {
   Widget build(BuildContext context) {
     return AppShell(
       title: 'Supervisor',
-      subtitle: widget.user.branchId,
+      subtitle: branchLabel ?? widget.user.branchId,
       onLogout: widget.auth.logout,
-      actions: [NotificationBell(user: widget.user)],
+      actions: [NotificationBell(user: widget.user, database: widget.database)],
       child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
@@ -74,6 +98,7 @@ class _SupervisorDashboardState extends State<SupervisorDashboard> {
                       _dismissVerified(orderIds);
                       Navigator.of(context).push(
                         MaterialPageRoute(
+                          settings: rememberedPage('sv_orders'),
                           builder: (_) => OrderHistoryScreen(
                             user: widget.user,
                             orderService: widget.orderService,
@@ -88,7 +113,7 @@ class _SupervisorDashboardState extends State<SupervisorDashboard> {
                       ),
                       child: Row(
                         children: [
-                          const Icon(Icons.notifications_active_outlined),
+                          const Icon(LucideIcons.bellRing),
                           const SizedBox(width: 10),
                           Expanded(
                             child: Text(
@@ -100,7 +125,7 @@ class _SupervisorDashboardState extends State<SupervisorDashboard> {
                           IconButton(
                             tooltip: 'Dismiss',
                             visualDensity: VisualDensity.compact,
-                            icon: const Icon(Icons.close),
+                            icon: const Icon(LucideIcons.x),
                             onPressed: () => _dismissVerified(orderIds),
                           ),
                         ],
@@ -112,11 +137,12 @@ class _SupervisorDashboardState extends State<SupervisorDashboard> {
             },
           ),
           ElevatedButton.icon(
-            icon: const Icon(Icons.add_shopping_cart),
+            icon: const Icon(LucideIcons.shoppingCart),
             label: const Text('Create Branch Order'),
             onPressed: () {
               Navigator.of(context).push(
                 MaterialPageRoute(
+                  settings: rememberedPage('sv_new_order'),
                   builder: (_) => SupervisorOrderScreen(
                     user: widget.user,
                     itemService: widget.itemService,
@@ -128,11 +154,12 @@ class _SupervisorDashboardState extends State<SupervisorDashboard> {
           ),
           const SizedBox(height: 12),
           OutlinedButton.icon(
-            icon: const Icon(Icons.receipt_long),
+            icon: const Icon(LucideIcons.receipt),
             label: const Text('Order History'),
             onPressed: () {
               Navigator.of(context).push(
                 MaterialPageRoute(
+                  settings: rememberedPage('sv_orders'),
                   builder: (_) => OrderHistoryScreen(
                     user: widget.user,
                     orderService: widget.orderService,
@@ -143,11 +170,12 @@ class _SupervisorDashboardState extends State<SupervisorDashboard> {
           ),
           const SizedBox(height: 12),
           OutlinedButton.icon(
-            icon: const Icon(Icons.payments),
+            icon: const Icon(LucideIcons.banknote),
             label: const Text('Daily Sales Form'),
             onPressed: () {
               Navigator.of(context).push(
                 MaterialPageRoute(
+                  settings: rememberedPage('sv_daily_form'),
                   builder: (_) => DailyTransactionScreen(
                     user: widget.user,
                     service: widget.dailyTransactionService,
@@ -158,11 +186,12 @@ class _SupervisorDashboardState extends State<SupervisorDashboard> {
           ),
           const SizedBox(height: 12),
           OutlinedButton.icon(
-            icon: const Icon(Icons.fact_check_outlined),
+            icon: const Icon(LucideIcons.clipboardCheck),
             label: const Text('Daily Transaction History'),
             onPressed: () {
               Navigator.of(context).push(
                 MaterialPageRoute(
+                  settings: rememberedPage('sv_daily_history'),
                   builder: (_) => DailyTransactionHistoryScreen(
                     user: widget.user,
                     service: widget.dailyTransactionService,

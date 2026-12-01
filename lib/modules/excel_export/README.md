@@ -1,11 +1,9 @@
-# Excel / Export Module
+# Document Exports
 
-Put Excel, CSV, and report export code in this folder.
+`workbook_export.dart` creates Excel workbooks for orders, daily transactions,
+purchase totals, and order history reports. Item import templates are created
+in `../item_import/item_import_spreadsheet.dart`.
 
-Current approach:
-
-- Firestore stores the app data.
-- Export code converts Firestore/order data into CSV text that Excel can open.
-- Later, this module can be upgraded to generate real `.xlsx` files.
-
-Keep export logic out of screen files so owner/report screens stay easy to read.
+`../pdf_export/pdf_export_service.dart` builds printable PDFs from those same
+workbooks, so both formats use the same data. Import-template PDFs are for
+reference only; use the Excel template when uploading items.

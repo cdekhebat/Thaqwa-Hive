@@ -1,4 +1,6 @@
+import 'package:lucide_icons/lucide_icons.dart';
 import 'package:flutter/material.dart';
+import '../../core/page_restore_observer.dart';
 
 import '../../core/app_theme.dart';
 import '../../models/app_user.dart';
@@ -72,7 +74,7 @@ class _DailyTransactionScreenState extends State<DailyTransactionScreen> {
         appBar: AppBar(
           leading: IconButton(
             tooltip: 'Back',
-            icon: const Icon(Icons.arrow_back),
+            icon: const Icon(LucideIcons.arrowLeft),
             onPressed: () => Navigator.of(context).maybePop(),
           ),
           title: const Text('Daily Report'),
@@ -97,7 +99,7 @@ class _DailyTransactionScreenState extends State<DailyTransactionScreen> {
                 keyboardType: TextInputType.datetime,
                 decoration: const InputDecoration(
                   labelText: 'Report date',
-                  prefixIcon: Icon(Icons.calendar_today_outlined),
+                  prefixIcon: Icon(LucideIcons.calendarDays),
                 ),
               ),
             ),
@@ -115,7 +117,7 @@ class _DailyTransactionScreenState extends State<DailyTransactionScreen> {
           minimum: const EdgeInsets.fromLTRB(16, 8, 16, 12),
           child: ElevatedButton.icon(
             onPressed: saving ? null : _save,
-            icon: const Icon(Icons.check_circle_outline),
+            icon: const Icon(LucideIcons.checkCircle),
             label: Text(saving ? 'Saving...' : 'Submit Daily Report'),
           ),
         ),
@@ -146,7 +148,7 @@ class _DailyTransactionScreenState extends State<DailyTransactionScreen> {
             onPressed: saving
                 ? null
                 : () => setState(() => fields.expenses.add(_ExpenseFields())),
-            icon: const Icon(Icons.add),
+            icon: const Icon(LucideIcons.plus),
             label: const Text('Add expense'),
           ),
         ]),
@@ -185,7 +187,7 @@ class _DailyTransactionScreenState extends State<DailyTransactionScreen> {
                 const SizedBox(height: 4),
                 const Text(
                   'Sales',
-                  style: TextStyle(color: Color(0xFFCDEBDA), fontSize: 12),
+                  style: TextStyle(color: Color(0xFFF0DDD0), fontSize: 12),
                 ),
                 Text(
                   'RM ${_num(fields.salesInclusiveTax).toStringAsFixed(2)}',
@@ -198,7 +200,7 @@ class _DailyTransactionScreenState extends State<DailyTransactionScreen> {
               ],
             ),
           ),
-          const Icon(Icons.schedule_outlined, color: Colors.white),
+          const Icon(LucideIcons.clock, color: Colors.white),
         ],
       ),
     );
@@ -309,7 +311,7 @@ class _DailyTransactionScreenState extends State<DailyTransactionScreen> {
                   shift.expenses.remove(expense);
                   expense.dispose();
                 }),
-          icon: const Icon(Icons.delete_outline),
+          icon: const Icon(LucideIcons.trash2),
         ),
       ],
     );
@@ -319,8 +321,8 @@ class _DailyTransactionScreenState extends State<DailyTransactionScreen> {
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: Colors.white,
-        border: Border.all(color: AppColors.line),
+        color: Theme.of(context).colorScheme.surface,
+        border: Border.all(color: Theme.of(context).dividerColor),
         borderRadius: BorderRadius.circular(8),
       ),
       child: Column(
@@ -422,6 +424,7 @@ class _DailyTransactionScreenState extends State<DailyTransactionScreen> {
       if (!mounted) return;
       Navigator.of(context).pushReplacement(
         MaterialPageRoute(
+          settings: rememberedPage('sv_daily_review', {'id': id}),
           builder: (_) => DailyTransactionSubmittedScreen(
             transaction: DailyTransaction.fromMap(id, {
               ...payload,

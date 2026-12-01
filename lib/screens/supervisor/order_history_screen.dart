@@ -1,4 +1,7 @@
+import 'package:lucide_icons/lucide_icons.dart';
 import 'package:flutter/material.dart';
+import '../../core/page_restore_observer.dart';
+import '../../core/order_label.dart';
 
 import '../../models/app_user.dart';
 import '../../models/branch_order.dart';
@@ -21,9 +24,11 @@ class OrderHistoryScreen extends StatelessWidget {
     _OrderFilter('Submitted', 'pending'),
     _OrderFilter('Verified', 'verified'),
     _OrderFilter('Assigned', 'assigned'),
+    _OrderFilter('Collected', 'collected'),
     _OrderFilter('Completed', 'completed'),
     _OrderFilter('Rejected', 'rejected'),
     _OrderFilter('Cancelled', 'cancelled'),
+    _OrderFilter('Adjusted', 'adjusted'),
   ];
 
   @override
@@ -34,7 +39,7 @@ class OrderHistoryScreen extends StatelessWidget {
         appBar: AppBar(
           leading: IconButton(
             tooltip: 'Back',
-            icon: const Icon(Icons.arrow_back),
+            icon: const Icon(LucideIcons.arrowLeft),
             onPressed: () => Navigator.of(context).maybePop(),
           ),
           title: const Text('Order History'),
@@ -63,7 +68,11 @@ class OrderHistoryScreen extends StatelessWidget {
                     orders: filter.status == null
                         ? orders
                         : orders
-                              .where((order) => order.status == filter.status)
+                              .where(
+                                (order) => filter.status == 'adjusted'
+                                    ? order.adjusted
+                                    : order.status == filter.status,
+                              )
                               .toList(),
                     emptyText: filter.status == null
                         ? 'No branch orders yet.'
@@ -110,6 +119,7 @@ class _OrderList extends StatelessWidget {
         order: orders[index],
         onTap: () => Navigator.of(context).push(
           MaterialPageRoute(
+            settings: rememberedPage('order', {'id': orders[index].id}),
             builder: (_) => OrderDetailScreen(
               user: user,
               order: orders[index],
@@ -131,9 +141,14 @@ class _OrderRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return OrderListRow(
+      key: Key('order-row-${order.id}'),
       title: order.date.isEmpty ? 'No date' : order.date,
-      subtitle: 'Order ${order.id}',
+      subtitle: orderDetails([
+        order.destination.isEmpty ? 'Branch order' : order.destination,
+        order.createdAtText,
+      ]),
       status: order.status,
+      adjusted: order.adjusted,
       onTap: onTap,
     );
   }

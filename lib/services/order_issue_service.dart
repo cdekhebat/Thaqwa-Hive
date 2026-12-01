@@ -63,6 +63,15 @@ class OrderIssueService {
         'status': 'open',
         'created_at': FieldValue.serverTimestamp(),
       });
+      tx.set(orderRef.collection('events').doc(), {
+        'actor': user.uid,
+        'name': user.name,
+        'role': user.role,
+        'action': 'report problem',
+        'change_reason': details.trim(),
+        'revision': (order['revision'] as num? ?? 0).toInt(),
+        'at': FieldValue.serverTimestamp(),
+      });
     });
   }
 }

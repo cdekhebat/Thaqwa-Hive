@@ -1,3 +1,4 @@
+import 'package:lucide_icons/lucide_icons.dart';
 import 'package:flutter/material.dart';
 
 import '../core/app_theme.dart';
@@ -47,8 +48,8 @@ class OrderSectionLabel extends StatelessWidget {
     padding: const EdgeInsets.only(top: 12, bottom: 6),
     child: Text(
       label.toUpperCase(),
-      style: const TextStyle(
-        color: AppColors.green,
+      style: TextStyle(
+        color: Theme.of(context).colorScheme.primary,
         fontSize: 12,
         fontWeight: FontWeight.w900,
       ),
@@ -64,7 +65,8 @@ class OrderListRow extends StatelessWidget {
     this.status,
     this.trailing,
     this.onTap,
-    this.icon = Icons.inventory_2_outlined,
+    this.icon = LucideIcons.package,
+    this.adjusted = false,
   });
 
   final String title;
@@ -73,13 +75,14 @@ class OrderListRow extends StatelessWidget {
   final Widget? trailing;
   final VoidCallback? onTap;
   final IconData icon;
+  final bool adjusted;
 
   @override
   Widget build(BuildContext context) => Container(
     margin: const EdgeInsets.only(bottom: 6),
     decoration: BoxDecoration(
-      color: Colors.white,
-      border: Border.all(color: AppColors.line),
+      color: Theme.of(context).colorScheme.surface,
+      border: Border.all(color: Theme.of(context).dividerColor),
       borderRadius: BorderRadius.circular(8),
     ),
     child: InkWell(
@@ -89,7 +92,7 @@ class OrderListRow extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
         child: Row(
           children: [
-            Icon(icon, color: AppColors.green, size: 22),
+            Icon(icon, color: Theme.of(context).colorScheme.primary, size: 22),
             const SizedBox(width: 10),
             Expanded(
               child: Column(
@@ -102,19 +105,34 @@ class OrderListRow extends StatelessWidget {
                   const SizedBox(height: 2),
                   Text(
                     subtitle,
-                    style: const TextStyle(
-                      color: AppColors.muted,
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
                       fontSize: 12,
                     ),
                   ),
                 ],
               ),
             ),
+            if (adjusted)
+              Padding(
+                padding: const EdgeInsets.only(right: 6),
+                child: Tooltip(
+                  message: 'Quantity adjusted',
+                  child: Icon(
+                    LucideIcons.info,
+                    color: Theme.of(context).colorScheme.primary,
+                    size: 20,
+                  ),
+                ),
+              ),
             if (status != null) OrderStatusChip(status: status!),
             ?trailing,
             if (onTap != null) ...[
               const SizedBox(width: 4),
-              const Icon(Icons.chevron_right, color: AppColors.muted),
+              Icon(
+                LucideIcons.chevronRight,
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
             ],
           ],
         ),
@@ -144,7 +162,7 @@ class OrderHeaderPanel extends StatelessWidget {
     ),
     child: Row(
       children: [
-        const Icon(Icons.inventory_2_outlined, color: Colors.white),
+        const Icon(LucideIcons.package, color: Colors.white),
         const SizedBox(width: 10),
         Expanded(
           child: Column(
@@ -159,7 +177,7 @@ class OrderHeaderPanel extends StatelessWidget {
               ),
               Text(
                 subtitle,
-                style: const TextStyle(color: Color(0xFFD7F1E2), fontSize: 12),
+                style: const TextStyle(color: Color(0xFFF0DDD0), fontSize: 12),
               ),
             ],
           ),

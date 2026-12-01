@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../models/app_user.dart';
@@ -24,6 +25,19 @@ class OrderService {
           orders.sort((a, b) => b.date.compareTo(a.date));
           return orders;
         });
+  }
+
+  Stream<List<BranchOrder>> allBranchOrders() {
+    return _db.collection('branch_orders').snapshots().map((snapshot) {
+      final orders = snapshot.docs
+          .map((doc) => BranchOrder.fromMap(doc.id, doc.data()))
+          .toList();
+      orders.sort((a, b) {
+        final byDate = b.date.compareTo(a.date);
+        return byDate != 0 ? byDate : a.branchId.compareTo(b.branchId);
+      });
+      return orders;
+    });
   }
 
   Stream<List<OrderItemLine>> orderItems({
@@ -100,45 +114,144 @@ class OrderService {
       );
     }
     final orderRef = _db.collection('branch_orders').doc(requestId);
-    final date = DateTime.now().toIso8601String().substring(0, 10);
-    await _db.runTransaction((batch) async {
-      if ((await batch.get(orderRef)).exists) return;
-      for (final line in lines) {
-        final item = await batch.get(_db.collection('items').doc(line.item.id));
-        if (item.data()?['active'] != true) {
+    final destinations = <String, List<CartLine>>{};
+    for (final line in lines) {
+      destinations.putIfAbsent(line.item.supplier, () => []).add(line);
+    }
+    const order = ['Pasar', 'Balaji', 'Admin Store'];
+    final keys = destinations.keys.toList()
+      ..sort((a, b) {
+        final ia = order.indexOf(a), ib = order.indexOf(b);
+        return (ia < 0 ? order.length : ia).compareTo(
+          ib < 0 ? order.length : ib,
+        );
+      });
+    final refs = <String, DocumentReference<Map<String, dynamic>>>{};
+    for (var i = 0; i < keys.length; i++) {
+      refs[keys[i]] = i == 0
+          ? orderRef
+          : _db
+                .collection('branch_orders')
+                .doc('${orderRef.id}__${keys[i].replaceAll(' ', '_')}');
+    }
+    final sortedLines = [...lines]
+      ..sort((a, b) => a.item.id.compareTo(b.item.id));
+    if (sortedLines.map((line) => line.item.id).toSet().length !=
+        lines.length) {
+      throw StateError('The cart contains a duplicate item.');
+    }
+    final fingerprint = jsonEncode([
+      for (final line in sortedLines)
+        [line.item.id, line.item.supplier, line.qty],
+    ]);
+    final submission = _db.collection('order_submissions').doc(orderRef.id);
+    await _db.runTransaction((tx) async {
+      final current = await tx.get(submission);
+      if (current.exists) {
+        if (current.data()?['fingerprint'] != fingerprint ||
+            current.data()?['supervisor_id'] != user.uid) {
           throw StateError(
-            '${line.item.name} is no longer active. Remove it from the cart.',
+            'The cart changed after an interrupted submission. Start a new order.',
           );
         }
+        return;
       }
-      batch.set(orderRef, {
+      tx.set(submission, {
         'branch_id': user.branchId,
         'supervisor_id': user.uid,
-        'supervisor_name': user.name,
-        'status': 'pending',
-        'revision': 0,
-        'date': date,
+        'status': 'preparing',
+        'fingerprint': fingerprint,
+        'root_destination': keys.first,
+        'date': DateTime.now().toIso8601String().substring(0, 10),
         'created_at': FieldValue.serverTimestamp(),
       });
-      for (final line in lines) {
-        final item = line.item;
-        batch.set(_db.collection('order_items').doc(), {
-          'branch_order_id': orderRef.id,
+    });
+    final currentSubmission = await submission.get();
+    if (currentSubmission.data()?['status'] == 'submitted') return orderRef.id;
+    // A rules evaluation may read at most 20 documents per atomic commit.
+    for (var start = 0; start < sortedLines.length; start += 8) {
+      final chunk = sortedLines.skip(start).take(8).toList();
+      await _db.runTransaction((tx) async {
+        final staged = <String, DocumentSnapshot<Map<String, dynamic>>>{};
+        final catalog = <String, Map<String, dynamic>>{};
+        for (final line in chunk) {
+          final lineRef = _db
+              .collection('order_items')
+              .doc('${orderRef.id}__${line.item.id}');
+          staged[line.item.id] = await tx.get(lineRef);
+          final item = await tx.get(_db.collection('items').doc(line.item.id));
+          if (item.data()?['active'] != true ||
+              item.data()?['supplier'] != line.item.supplier) {
+            throw StateError(
+              '${line.item.name} is no longer available. Start a new order.',
+            );
+          }
+          final data = item.data()!;
+          if (data['supplier'] == 'Pasar' &&
+              (data['pasar_supplier'] is! String ||
+                  (data['pasar_supplier'] as String).trim().isEmpty)) {
+            throw StateError('${line.item.name} needs a Pasar supplier.');
+          }
+          catalog[line.item.id] = data;
+        }
+        for (final line in chunk) {
+          if (staged[line.item.id]!.exists) continue;
+          final item = line.item;
+          tx.set(staged[item.id]!.reference, {
+            'submission_id': orderRef.id,
+            'branch_order_id': refs[item.supplier]!.id,
+            'branch_id': user.branchId,
+            'item_id': item.id,
+            'item_name': item.name,
+            'category': item.category,
+            'unit_type': item.unit,
+            'supplier': item.supplier,
+            if (item.supplier == 'Pasar')
+              'pasar_supplier': catalog[item.id]!['pasar_supplier'],
+            if (catalog[item.id]!['admin_store_section'] != null)
+              'admin_store_section': catalog[item.id]!['admin_store_section'],
+            'requested_qty': line.qty,
+            'approved_qty': 0,
+            'collected_qty': 0,
+            'delivered_qty': 0,
+            'purchase_confirmed': false,
+            'delivery_confirmed': false,
+            'status': 'pending',
+          });
+        }
+      });
+    }
+    await _db.runTransaction((tx) async {
+      final draft = await tx.get(submission);
+      if (draft.data()?['status'] == 'submitted') return;
+      if (draft.data()?['status'] != 'preparing' ||
+          draft.data()?['fingerprint'] != fingerprint) {
+        throw StateError('This submission is no longer available.');
+      }
+      for (final destination in keys) {
+        tx.set(refs[destination]!, {
           'branch_id': user.branchId,
-          'item_id': item.id,
-          'item_name': item.name,
-          'category': item.category,
-          'unit_type': item.unit,
-          'supplier': item.supplier,
-          'requested_qty': line.qty,
-          'approved_qty': 0,
-          'collected_qty': 0,
-          'delivered_qty': 0,
-          'purchase_confirmed': false,
-          'delivery_confirmed': false,
+          'supervisor_id': user.uid,
+          'supervisor_name': user.name,
           'status': 'pending',
+          'revision': 0,
+          'date': draft.data()!['date'],
+          'destination': destination,
+          'submission_id': orderRef.id,
+          'created_at': FieldValue.serverTimestamp(),
+        });
+        tx.set(refs[destination]!.collection('events').doc(), {
+          'actor': user.uid,
+          'name': user.name,
+          'role': user.role,
+          'action': 'submit order',
+          'change_reason': 'Routine submission (no reason entered)',
+          'revision': 0,
+          'note': 'Order submitted',
+          'at': FieldValue.serverTimestamp(),
         });
       }
+      tx.update(submission, {'status': 'submitted'});
     });
     return orderRef.id;
   }

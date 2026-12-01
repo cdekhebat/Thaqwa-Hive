@@ -4,7 +4,9 @@ import 'package:flutter/material.dart';
 
 import '../../models/app_user.dart';
 import '../../services/auth_service.dart';
+import '../../core/page_restore_observer.dart';
 import '../auth/login_screen.dart';
+import 'page_restorer.dart';
 import 'role_router.dart';
 
 class AuthGate extends StatelessWidget {
@@ -17,7 +19,12 @@ class AuthGate extends StatelessWidget {
       stream: auth.authChanges(),
       builder: (context, snapshot) {
         final user = snapshot.data;
-        if (user == null) return LoginScreen(auth: auth);
+        if (user == null) {
+          if (snapshot.connectionState != ConnectionState.waiting) {
+            pageRestoreObserver.deactivate();
+          }
+          return LoginScreen(auth: auth);
+        }
         return StreamBuilder<AppUser?>(
           stream: auth.watchProfile(user.uid),
           builder: (context, profileSnapshot) {
@@ -44,16 +51,18 @@ class AuthGate extends StatelessWidget {
             }
             if (!profile.active) {
               return _StartupStatus(
-                message: 'Your account is awaiting admin approval.',
+                message: profile.deleted
+                    ? 'Your staff access has been removed. Contact the owner.'
+                    : 'Your account is awaiting admin approval.',
                 onLogout: auth.logout,
               );
             }
-            return RoleRouter(
+            return PageRestorer(
               key: ValueKey(
                 '${profile.uid}/${profile.role}/${profile.branchId}',
               ),
               user: profile,
-              auth: auth,
+              child: RoleRouter(user: profile, auth: auth),
             );
           },
         );

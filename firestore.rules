@@ -3,11 +3,23 @@ service cloud.firestore {
   match /databases/{database}/documents {
     function signedIn() { return request.auth != null; }
     function profile() { return get(/databases/$(database)/documents/users/$(request.auth.uid)).data; }
-    function active() { return signedIn() && profile().active == true; }
+    function active() { return signedIn() && profile().active == true && profile().get('deleted', false) != true; }
     function role() { return profile().role; }
     function owner() { return active() && role() == 'Owner'; }
     function manager() { return active() && role() in ['Owner', 'PM']; }
     function sv(branch) { return active() && role() == 'SV' && profile().branch_id == branch; }
+    function branchSection(branch) {
+      return get(/databases/$(database)/documents/branches/$(branch)).data.get('admin_store_section', 'Thaqwa Store');
+    }
+    function allowedCatalogItem(branch, itemId, supplier) {
+      let item = get(/databases/$(database)/documents/items/$(itemId)).data;
+      return item.get('active', false) == true && item.supplier == supplier
+        && (supplier != 'Admin Store' || item.get('admin_store_section', '') == branchSection(branch));
+    }
+    function submission(id) { return get(/databases/$(database)/documents/order_submissions/$(id)).data; }
+    function destinationId(subId, supplier, root) {
+      return supplier == root ? subId : subId + '__' + (supplier == 'Admin Store' ? 'Admin_Store' : supplier);
+    }
     function canReadOrder(order) {
       return manager() || sv(order.branch_id)
         || (active() && role() == 'Driver' && order.get('driver_id', '') == request.auth.uid);
@@ -26,17 +38,25 @@ service cloud.firestore {
       return request.resource.data.pm_edited == true
         && request.resource.data.pm_edited_by == request.auth.uid
         && request.resource.data.pm_edited_at == request.time
-        && request.resource.data.pm_edit_count == resource.data.get('pm_edit_count', 0) + 1;
+        && request.resource.data.pm_edit_count == resource.data.get('pm_edit_count', 0) + 1
+        && request.resource.data.pm_change_reason is string && request.resource.data.pm_change_reason.size() > 0
+        && request.resource.data.pm_adjusted_at == request.time
+        && request.resource.data.pm_adjusted_by == request.auth.uid;
     }
 
     match /users/{uid} {
       allow read: if signedIn() && (request.auth.uid == uid || manager());
       allow create: if signedIn() && request.auth.uid == uid
         && request.resource.data.email == request.auth.token.email
+        && request.resource.data.get('deleted', false) == false
+        && request.resource.data.name is string && request.resource.data.name.size() > 0
+        && request.resource.data.phone is string && request.resource.data.phone.size() > 0
         && ((request.auth.token.email == 'cdekhebat@gmail.com' && request.resource.data.role == 'Owner' && request.resource.data.active == true)
           || (request.resource.data.role == 'SV' && request.resource.data.active == false && request.resource.data.branch_id == ''));
       allow update: if owner() && request.resource.data.role in ['SV','PM','Driver','Owner']
-        && (uid != request.auth.uid || (request.resource.data.role == 'Owner' && request.resource.data.active == true));
+        && (uid != request.auth.uid || (request.resource.data.role == 'Owner' && request.resource.data.active == true))
+        && (request.resource.data.get('deleted', false) != true ||
+          (resource.data.role != 'Owner' && request.resource.data.active == false));
     }
     match /device_tokens/{id} {
       allow create: if active()
@@ -66,10 +86,54 @@ service cloud.firestore {
         && request.resource.data.read_at == request.time
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read_at']);
     }
+    match /manager_alerts/{id} {
+      allow read: if active() && role() == 'PM';
+      allow create: if sv(request.resource.data.branch_id)
+        && request.resource.data.actor == request.auth.uid
+        && request.resource.data.created_at == request.time
+        && request.resource.data.reason is string && request.resource.data.reason.size() > 0
+        && request.resource.data.read_by == {}
+        && getAfter(/databases/$(database)/documents/branch_orders/$(request.resource.data.order_id)).data.branch_id == request.resource.data.branch_id
+        && getAfter(/databases/$(database)/documents/branch_orders/$(request.resource.data.order_id)).data.status == 'collected'
+        && getAfter(/databases/$(database)/documents/branch_orders/$(request.resource.data.order_id)).data.revision == request.resource.data.revision
+        && getAfter(/databases/$(database)/documents/branch_orders/$(request.resource.data.order_id)).data.sv_adjustment_count == get(/databases/$(database)/documents/branch_orders/$(request.resource.data.order_id)).data.get('sv_adjustment_count', 0) + 1
+        && getAfter(/databases/$(database)/documents/branch_orders/$(request.resource.data.order_id)).data.sv_adjustment_reason == request.resource.data.reason;
+      allow update: if active() && role() == 'PM'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read_by'])
+        && request.resource.data.read_by.diff(resource.data.read_by).affectedKeys().hasOnly([request.auth.uid])
+        && request.resource.data.read_by[request.auth.uid] == request.time;
+    }
     match /branches/{id} { allow read: if active(); allow write: if owner(); }
     match /categories/{id} { allow read: if active(); allow write: if owner(); }
     match /suppliers/{id} { allow read: if active(); allow write: if owner(); }
-    match /items/{id} { allow read: if active(); allow write: if manager(); }
+    match /items/{id} {
+      allow read: if active() && (role() != 'SV'
+        || resource.data.supplier in ['Pasar','PASAR','Balaji']
+        || (resource.data.supplier == 'Admin Store'
+          && resource.data.get('admin_store_section','') == branchSection(profile().branch_id)));
+      allow create, update: if manager() &&
+        (request.resource.data.get('active', false) != true ||
+         request.resource.data.get('supplier', '') != 'Admin Store' ||
+         request.resource.data.get('admin_store_section', '') in ['Thaqwa Store','Inji Store']) &&
+        (request.resource.data.get('active', false) != true ||
+         request.resource.data.get('supplier', '') != 'Pasar' ||
+         request.resource.data.get('pasar_supplier', '') in
+           ['Outside Supplier', 'Melon-Fruits', 'CTG', 'Ayisha', 'Lucky Star', 'Tomato Supplier']);
+      allow delete: if manager();
+    }
+
+    match /order_submissions/{id} {
+      allow get: if active() && role() == 'SV'
+        && (!exists(/databases/$(database)/documents/order_submissions/$(id)) || resource.data.supervisor_id == request.auth.uid);
+      allow create: if sv(request.resource.data.branch_id)
+        && request.resource.data.supervisor_id == request.auth.uid
+        && request.resource.data.status == 'preparing'
+        && request.resource.data.root_destination in ['Pasar','Balaji','Admin Store']
+        && request.resource.data.fingerprint is string;
+      allow update: if sv(resource.data.branch_id) && resource.data.supervisor_id == request.auth.uid
+        && resource.data.status == 'preparing' && request.resource.data.status == 'submitted'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']);
+    }
 
     match /branch_orders/{id} {
       allow get: if manager();
@@ -79,15 +143,33 @@ service cloud.firestore {
       allow create: if sv(request.resource.data.branch_id)
         && request.resource.data.supervisor_id == request.auth.uid
         && request.resource.data.status == 'pending'
-        && request.resource.data.revision == 0;
+        && request.resource.data.revision == 0
+        && submission(request.resource.data.submission_id).supervisor_id == request.auth.uid
+        && submission(request.resource.data.submission_id).branch_id == request.resource.data.branch_id
+        && submission(request.resource.data.submission_id).status == 'preparing'
+        && getAfter(/databases/$(database)/documents/order_submissions/$(request.resource.data.submission_id)).data.status == 'submitted'
+        && id == destinationId(request.resource.data.submission_id, request.resource.data.destination, submission(request.resource.data.submission_id).root_destination);
       allow update: if active() && revisionAdvanced()
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['quantity_adjusted']) || request.resource.data.quantity_adjusted == true)
         && request.resource.data.branch_id == resource.data.branch_id
         && request.resource.data.supervisor_id == resource.data.supervisor_id
         && (
           (sv(resource.data.branch_id)
             && (resource.data.status == 'pending'
                 && request.resource.data.status in ['pending','cancelled']
-                && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['revision','status','updated_at','updated_by','note'])))
+                && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['revision','status','updated_at','updated_by','note','quantity_adjusted'])))
+          || (sv(resource.data.branch_id) && resource.data.status == 'collected'
+            && request.resource.data.status == resource.data.status
+            && request.resource.data.sv_receipt_confirmed == true
+            && request.resource.data.sv_receipt_confirmed_by == request.auth.uid
+            && request.resource.data.sv_receipt_confirmed_at == request.time
+            && ((request.resource.data.get('sv_adjustment_count', 0) == resource.data.get('sv_adjustment_count', 0)
+                && resource.data.get('sv_receipt_confirmed', false) != true
+                && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['quantity_adjusted','sv_adjustment_reason']))
+              || (request.resource.data.sv_adjustment_count == resource.data.get('sv_adjustment_count', 0) + 1
+                && request.resource.data.sv_adjustment_reason is string && request.resource.data.sv_adjustment_reason.size() > 0
+                && request.resource.data.quantity_adjusted == true))
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['revision','updated_at','updated_by','quantity_adjusted','sv_adjustment_count','sv_adjustment_reason','sv_receipt_confirmed','sv_receipt_confirmed_by','sv_receipt_confirmed_at']))
           || (manager()
             && ((resource.data.status == 'pending' && request.resource.data.status == 'verified')
               || (resource.data.status == 'pending'
@@ -96,17 +178,20 @@ service cloud.firestore {
                 && request.resource.data.rejection_reason.size() > 0)
               || (resource.data.status == 'verified'
                 && request.resource.data.status == 'assigned'
+                && role() == 'PM'
                 && request.resource.data.driver_id is string
                 && request.resource.data.driver_id.size() > 0
                 && get(/databases/$(database)/documents/users/$(request.resource.data.driver_id)).data.role == 'Driver'
                 && get(/databases/$(database)/documents/users/$(request.resource.data.driver_id)).data.active == true)
               || (request.resource.data.status == resource.data.status && managerEditStamp()))
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['revision','status','updated_at','updated_by','note','driver_id','rejection_reason','pm_edited','pm_edited_by','pm_edited_at','pm_edit_count'])
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['revision','status','updated_at','updated_by','note','driver_id','rejection_reason','pm_edited','pm_edited_by','pm_edited_at','pm_edit_count','pm_change_reason','pm_adjusted_at','pm_adjusted_by','quantity_adjusted'])
+            && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['driver_id']) ||
+              (role() == 'PM' && resource.data.status == 'verified' && request.resource.data.status == 'assigned'))
           )
           || (role() == 'Driver' && resource.data.get('driver_id','') == request.auth.uid
-            && ((resource.data.status == 'assigned' && request.resource.data.status == 'collected')
+            && ((resource.data.status == 'assigned' && request.resource.data.status in ['assigned','collected'])
               || (resource.data.status == 'collected' && request.resource.data.status == 'completed'))
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['revision','status','updated_at','updated_by','note','payment'])
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['revision','status','updated_at','updated_by','note','payment','quantity_adjusted','driver_change_reason'])
             && request.resource.data.payment is number && request.resource.data.payment >= 0)
         );
       match /events/{event} {
@@ -116,7 +201,9 @@ service cloud.firestore {
           && request.resource.data.actor == request.auth.uid
           && request.resource.data.at == request.time
           && request.resource.data.revision == getAfter(/databases/$(database)/documents/branch_orders/$(id)).data.revision
-          && (getAfter(/databases/$(database)/documents/branch_orders/$(id)).data.revision
+          && ((!exists(/databases/$(database)/documents/branch_orders/$(id))
+                && getAfter(/databases/$(database)/documents/branch_orders/$(id)).data.revision == 0)
+            || getAfter(/databases/$(database)/documents/branch_orders/$(id)).data.revision
                 == get(/databases/$(database)/documents/branch_orders/$(id)).data.get('revision',0)+1
             || getAfter(/databases/$(database)/documents/branch_orders/$(id)).data.revision
                 == get(/databases/$(database)/documents/branch_orders/$(id)).data.revision);
@@ -149,43 +236,82 @@ service cloud.firestore {
         return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['approved_qty','unit_type','rejection_reason','updated_by','updated_at'])
           && validQty('approved_qty') && stamped()
           && request.resource.data.unit_type is string && request.resource.data.unit_type.size() > 0
+          && ((request.resource.data.approved_qty == resource.data.requested_qty &&
+               request.resource.data.unit_type == resource.data.get('unit_type','unit').lower()) ||
+            (afterOrder().get('pm_change_reason','') is string && afterOrder().get('pm_change_reason','').size() > 0 &&
+             afterOrder().get('pm_adjusted_at', null) == request.time && afterOrder().get('pm_adjusted_by','') == request.auth.uid))
           && request.resource.data.rejection_reason is string
           && ((request.resource.data.approved_qty > 0 && request.resource.data.rejection_reason == '')
             || (request.resource.data.approved_qty == 0 && request.resource.data.rejection_reason.size() > 0));
       }
       function purchaseChanges() {
         return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['collected_qty','collected_unit','purchase_confirmed','updated_by','updated_at'])
+          && resource.data.get('purchase_confirmed',false) != true
           && validQty('collected_qty') && stamped()
           && request.resource.data.purchase_confirmed == true
-          && request.resource.data.collected_unit is string && request.resource.data.collected_unit.size() > 0;
+          && request.resource.data.collected_unit is string && request.resource.data.collected_unit.size() > 0
+          && ((request.resource.data.collected_qty == resource.data.approved_qty && request.resource.data.collected_unit == resource.data.get('unit_type','unit')) ||
+            (afterOrder().get('driver_change_reason','') is string && afterOrder().get('driver_change_reason','').size() > 0))
+          && (resource.data.get('supplier','') != 'Pasar' ||
+            (request.resource.data.collected_qty == resource.data.approved_qty &&
+             request.resource.data.collected_unit == resource.data.get('unit_type','unit')));
       }
       function deliveryChanges() {
-        return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['delivered_qty','delivered_unit','delivery_confirmed','updated_by','updated_at'])
+        return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['delivered_qty','delivered_unit','delivery_confirmed','updated_by','updated_at','post_delivery_edited'])
           && validQty('delivered_qty') && stamped()
           && request.resource.data.delivery_confirmed == true
-          && request.resource.data.delivered_unit is string && request.resource.data.delivered_unit.size() > 0;
+          && request.resource.data.get('post_delivery_edited', false) == false
+          && request.resource.data.delivered_unit is string && request.resource.data.delivered_unit.size() > 0
+          && ((request.resource.data.delivered_qty == resource.data.collected_qty && request.resource.data.delivered_unit == resource.data.get('collected_unit',resource.data.get('unit_type','unit'))) ||
+            (afterOrder().get('driver_change_reason','') is string && afterOrder().get('driver_change_reason','').size() > 0))
+          && (resource.data.get('supplier','') != 'Pasar' ||
+            (request.resource.data.delivered_qty == resource.data.collected_qty &&
+             request.resource.data.delivered_unit == resource.data.get('collected_unit',resource.data.get('unit_type','unit'))));
       }
       function managerItemChanges() {
-        return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['approved_qty','unit_type','rejection_reason','updated_by','updated_at'])
+        return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['approved_qty','unit_type','rejection_reason','updated_by','updated_at','post_delivery_edited','purchase_confirmed','final_source'])
           && validQty('approved_qty') && stamped()
+          && afterOrder().get('pm_change_reason','') is string && afterOrder().get('pm_change_reason','').size() > 0
+          && afterOrder().get('pm_adjusted_at', null) == request.time && afterOrder().get('pm_adjusted_by','') == request.auth.uid
+          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['purchase_confirmed']) || (beforeOrder().status == 'assigned' && request.resource.data.purchase_confirmed == false))
+          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['post_delivery_edited']) || (beforeOrder().status == 'completed' && request.resource.data.post_delivery_edited == true))
+          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['final_source']) || (beforeOrder().status == 'completed' && request.resource.data.final_source == 'pm'))
           && request.resource.data.unit_type is string && request.resource.data.unit_type.size() > 0
           && request.resource.data.rejection_reason is string
           && ((request.resource.data.approved_qty > 0 && request.resource.data.rejection_reason == '')
             || (request.resource.data.approved_qty == 0 && request.resource.data.rejection_reason.size() > 0));
       }
+      allow get: if active() && role() == 'SV' && !exists(/databases/$(database)/documents/order_items/$(id));
       allow read: if active() && (manager() || sv(resource.data.branch_id)
         || (role() == 'Driver' && beforeOrder().get('driver_id','') == request.auth.uid));
       allow create: if sv(request.resource.data.branch_id)
-        && getAfter(/databases/$(database)/documents/branch_orders/$(request.resource.data.branch_order_id)).data.branch_id == request.resource.data.branch_id
-        && getAfter(/databases/$(database)/documents/branch_orders/$(request.resource.data.branch_order_id)).data.status == 'pending'
-        && (!exists(/databases/$(database)/documents/branch_orders/$(request.resource.data.branch_order_id))
-          || (getAfter(/databases/$(database)/documents/branch_orders/$(request.resource.data.branch_order_id)).data.revision == get(/databases/$(database)/documents/branch_orders/$(request.resource.data.branch_order_id)).data.get('revision',0)+1
-            && getAfter(/databases/$(database)/documents/branch_orders/$(request.resource.data.branch_order_id)).data.updated_by == request.auth.uid))
+        && submission(request.resource.data.submission_id).supervisor_id == request.auth.uid
+        && submission(request.resource.data.submission_id).branch_id == request.resource.data.branch_id
+        && submission(request.resource.data.submission_id).status == 'preparing'
+        && id == request.resource.data.submission_id + '__' + request.resource.data.item_id
+        && request.resource.data.branch_order_id == destinationId(request.resource.data.submission_id, request.resource.data.supplier, submission(request.resource.data.submission_id).root_destination)
+        && !existsAfter(/databases/$(database)/documents/branch_orders/$(request.resource.data.branch_order_id))
+        && allowedCatalogItem(request.resource.data.branch_id, request.resource.data.item_id, request.resource.data.supplier)
         && validQty('requested_qty')
         && request.resource.data.approved_qty == 0
         && request.resource.data.collected_qty == 0 && request.resource.data.delivered_qty == 0;
+      allow create: if sv(request.resource.data.branch_id)
+        && exists(/databases/$(database)/documents/branch_orders/$(request.resource.data.branch_order_id))
+        && get(/databases/$(database)/documents/branch_orders/$(request.resource.data.branch_order_id)).data.branch_id == request.resource.data.branch_id
+        && get(/databases/$(database)/documents/branch_orders/$(request.resource.data.branch_order_id)).data.status == 'pending'
+        && getAfter(/databases/$(database)/documents/branch_orders/$(request.resource.data.branch_order_id)).data.status == 'pending'
+        && getAfter(/databases/$(database)/documents/branch_orders/$(request.resource.data.branch_order_id)).data.revision == get(/databases/$(database)/documents/branch_orders/$(request.resource.data.branch_order_id)).data.get('revision',0) + 1
+        && getAfter(/databases/$(database)/documents/branch_orders/$(request.resource.data.branch_order_id)).data.updated_by == request.auth.uid
+        && (get(/databases/$(database)/documents/branch_orders/$(request.resource.data.branch_order_id)).data.get('destination','') == '' ||
+          get(/databases/$(database)/documents/branch_orders/$(request.resource.data.branch_order_id)).data.destination == request.resource.data.supplier)
+        && allowedCatalogItem(request.resource.data.branch_id, request.resource.data.item_id, request.resource.data.supplier)
+        && validQty('requested_qty') && request.resource.data.requested_qty > 0
+        && request.resource.data.approved_qty == 0 && request.resource.data.collected_qty == 0 && request.resource.data.delivered_qty == 0;
       allow create: if manager()
+        && allowedCatalogItem(request.resource.data.branch_id, request.resource.data.item_id, request.resource.data.supplier)
         && getAfter(/databases/$(database)/documents/branch_orders/$(request.resource.data.branch_order_id)).data.branch_id == request.resource.data.branch_id
+        && (getAfter(/databases/$(database)/documents/branch_orders/$(request.resource.data.branch_order_id)).data.get('destination','') == '' ||
+          getAfter(/databases/$(database)/documents/branch_orders/$(request.resource.data.branch_order_id)).data.destination == request.resource.data.supplier)
         && getAfter(/databases/$(database)/documents/branch_orders/$(request.resource.data.branch_order_id)).data.revision == get(/databases/$(database)/documents/branch_orders/$(request.resource.data.branch_order_id)).data.get('revision',0)+1
         && getAfter(/databases/$(database)/documents/branch_orders/$(request.resource.data.branch_order_id)).data.status == get(/databases/$(database)/documents/branch_orders/$(request.resource.data.branch_order_id)).data.status
         && getAfter(/databases/$(database)/documents/branch_orders/$(request.resource.data.branch_order_id)).data.pm_edited == true
@@ -199,6 +325,16 @@ service cloud.firestore {
         && (
           (sv(resource.data.branch_id) && beforeOrder().branch_id == resource.data.branch_id
             && beforeOrder().status == 'pending' && afterOrder().status == 'pending' && changesOnly('requested_qty'))
+          || (sv(resource.data.branch_id) && beforeOrder().branch_id == resource.data.branch_id
+            && beforeOrder().status == 'collected' && afterOrder().status == beforeOrder().status
+            && afterOrder().sv_adjustment_count == beforeOrder().get('sv_adjustment_count', 0) + 1
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['sv_received_qty','sv_received_unit','final_source','updated_by','updated_at'])
+            && validQty('sv_received_qty') && stamped() && request.resource.data.final_source == 'sv'
+            && request.resource.data.sv_received_unit == (resource.data.get('final_source','') == 'sv'
+              ? resource.data.sv_received_unit : (beforeOrder().status == 'collected'
+                ? resource.data.get('collected_unit',resource.data.get('unit_type','unit'))
+                : (resource.data.get('post_delivery_edited',false) == true
+                  ? resource.data.get('unit_type','unit') : resource.data.get('delivered_unit',resource.data.get('unit_type','unit'))))))
           || (manager() && beforeOrder().status == 'pending' && afterOrder().status == 'verified' && approvalChanges())
           || (manager() && afterOrder().status == beforeOrder().status
             && afterOrder().pm_edited == true
@@ -209,6 +345,7 @@ service cloud.firestore {
             && ((beforeOrder().status == 'assigned' && afterOrder().status == 'collected'
                 && ((changesOnly('collected_qty') && request.resource.data.collected_qty == resource.data.approved_qty)
                   || purchaseChanges()))
+              || (beforeOrder().status == 'assigned' && afterOrder().status == 'assigned' && purchaseChanges())
               || (beforeOrder().status == 'collected' && afterOrder().status == 'completed'
                 && ((changesOnly('delivered_qty') && request.resource.data.delivered_qty == resource.data.collected_qty)
                   || deliveryChanges()))))

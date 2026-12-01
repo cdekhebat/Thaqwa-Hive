@@ -33,4 +33,21 @@ class AppNotification {
       isRead: data['read_at'] != null,
     );
   }
+
+  factory AppNotification.fromManagerAlert(
+    DocumentSnapshot<Map<String, dynamic>> document,
+    String uid,
+  ) {
+    final data = document.data() ?? const <String, dynamic>{};
+    final readBy = data['read_by'];
+    return AppNotification(
+      id: 'manager:${document.id}',
+      title: 'Received quantity corrected',
+      body: '${data['branch_id'] ?? 'Branch'}: ${data['reason'] ?? ''}',
+      orderId: '${data['order_id'] ?? ''}',
+      type: 'received_correction',
+      createdAt: (data['created_at'] as Timestamp?)?.toDate(),
+      isRead: readBy is Map && readBy[uid] != null,
+    );
+  }
 }

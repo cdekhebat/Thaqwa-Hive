@@ -80,6 +80,7 @@ void main() {
       'branch_id': '',
       'driver_code': '',
       'active': true,
+      'phone': '0123456789',
     });
 
     await tester.pumpWidget(
@@ -94,6 +95,24 @@ void main() {
     expect(find.text('Approve'), findsOneWidget);
     expect(find.text('Edit role'), findsOneWidget);
     expect(find.text('Pending Staff'), findsOneWidget);
+    expect(find.text('active@example.test'), findsOneWidget);
+    await tester.tap(find.text('Active Staff'));
+    await tester.pumpAndSettle();
+    expect(find.text('Staff details'), findsOneWidget);
+    expect(find.text('0123456789'), findsOneWidget);
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Staff options').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Remove staff access'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Firebase sign-in account'), findsOneWidget);
+    await tester.tap(find.text('Remove access'));
+    await tester.pumpAndSettle();
+    final removed = (await db.collection('users').doc('active').get()).data()!;
+    expect(removed['active'], false);
+    expect(removed['deleted'], true);
+    expect(find.text('Active Staff'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 }

@@ -24,7 +24,7 @@ class AppViewport extends StatelessWidget {
             ? AppBreakpoints.canvas
             : constraints.maxWidth;
         return ColoredBox(
-          color: const Color(0xFFEFF3EF),
+          color: Theme.of(context).scaffoldBackgroundColor,
           child: Center(
             child: SizedBox(
               width: width,

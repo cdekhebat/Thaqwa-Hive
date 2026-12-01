@@ -1,3 +1,5 @@
+import '../core/order_label.dart';
+
 class BranchOrder {
   const BranchOrder({
     required this.id,
@@ -5,6 +7,8 @@ class BranchOrder {
     required this.status,
     required this.date,
     required this.createdAtText,
+    this.destination = '',
+    this.adjusted = false,
   });
 
   final String id;
@@ -12,6 +16,8 @@ class BranchOrder {
   final String status;
   final String date;
   final String createdAtText;
+  final String destination;
+  final bool adjusted;
 
   factory BranchOrder.fromMap(String id, Map<String, dynamic> data) {
     return BranchOrder(
@@ -19,7 +25,9 @@ class BranchOrder {
       branchId: '${data['branch_id'] ?? ''}',
       status: '${data['status'] ?? 'pending'}',
       date: '${data['date'] ?? ''}',
-      createdAtText: '${data['created_at'] ?? ''}',
+      createdAtText: orderTimeLabel(data['created_at']),
+      destination: '${data['destination'] ?? ''}',
+      adjusted: data['quantity_adjusted'] == true || data['pm_edited'] == true,
     );
   }
 }

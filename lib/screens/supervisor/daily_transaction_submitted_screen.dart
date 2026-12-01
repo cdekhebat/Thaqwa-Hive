@@ -1,8 +1,10 @@
+import 'package:lucide_icons/lucide_icons.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/app_theme.dart';
 import '../../models/daily_transaction.dart';
 import '../../modules/excel_export/workbook_export.dart';
+import '../../widgets/export_menu.dart';
 
 const _reviewShifts = ['Morning', 'Afternoon', 'Night'];
 
@@ -19,17 +21,18 @@ class DailyTransactionSubmittedScreen extends StatelessWidget {
         appBar: AppBar(
           leading: IconButton(
             tooltip: 'Back',
-            icon: const Icon(Icons.arrow_back),
+            icon: const Icon(LucideIcons.arrowLeft),
             onPressed: () => Navigator.of(context).maybePop(),
           ),
           title: const Text('Daily Review'),
           actions: [
-            IconButton(
-              tooltip: 'Export Excel',
-              icon: const Icon(Icons.download_outlined),
-              onPressed: () async {
+            ExportMenu(
+              onSelected: (format) async {
                 try {
-                  await WorkbookExport.shareDaily(transaction.raw);
+                  await WorkbookExport.shareDaily(
+                    transaction.raw,
+                    format: format,
+                  );
                 } catch (error) {
                   if (context.mounted) {
                     ScaffoldMessenger.of(context).showSnackBar(
@@ -92,7 +95,7 @@ class DailyTransactionSubmittedScreen extends StatelessWidget {
           ListTile(
             dense: true,
             contentPadding: const EdgeInsets.symmetric(horizontal: 4),
-            leading: const Icon(Icons.receipt_long_outlined),
+            leading: const Icon(LucideIcons.receipt),
             title: Text('${expense['description']}'),
             trailing: Text(_money(expense['amount'])),
           ),
@@ -165,7 +168,7 @@ class _Header extends StatelessWidget {
       ),
       child: Row(
         children: [
-          const Icon(Icons.check_circle_outline, color: Colors.white),
+          const Icon(LucideIcons.checkCircle, color: Colors.white),
           const SizedBox(width: 12),
           Expanded(
             child: Column(
@@ -181,7 +184,7 @@ class _Header extends StatelessWidget {
                 ),
                 Text(
                   subtitle,
-                  style: const TextStyle(color: Color(0xFFCDEBDA)),
+                  style: const TextStyle(color: Color(0xFFF0DDD0)),
                 ),
               ],
             ),
@@ -201,8 +204,8 @@ class _ReviewTable extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       decoration: BoxDecoration(
-        color: Colors.white,
-        border: Border.all(color: AppColors.line),
+        color: Theme.of(context).colorScheme.surface,
+        border: Border.all(color: Theme.of(context).dividerColor),
         borderRadius: BorderRadius.circular(8),
       ),
       child: Column(
@@ -213,14 +216,20 @@ class _ReviewTable extends StatelessWidget {
               decoration: BoxDecoration(
                 border: index == rows.length - 1
                     ? null
-                    : const Border(bottom: BorderSide(color: AppColors.line)),
+                    : Border(
+                        bottom: BorderSide(
+                          color: Theme.of(context).dividerColor,
+                        ),
+                      ),
               ),
               child: Row(
                 children: [
                   Expanded(
                     child: Text(
                       rows[index].key,
-                      style: const TextStyle(color: AppColors.muted),
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
                     ),
                   ),
                   const SizedBox(width: 12),

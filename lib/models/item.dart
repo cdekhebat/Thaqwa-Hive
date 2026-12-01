@@ -5,6 +5,7 @@ class Item {
     required this.category,
     required this.unit,
     required this.supplier,
+    this.pasarSupplier,
   });
 
   final String id;
@@ -12,6 +13,7 @@ class Item {
   final String category;
   final String unit;
   final String supplier;
+  final String? pasarSupplier;
 
   factory Item.fromMap(String id, Map<String, dynamic> data) {
     return Item(
@@ -20,6 +22,7 @@ class Item {
       category: '${data['category'] ?? 'Uncategorized'}',
       unit: '${data['unit_type'] ?? ''}',
       supplier: '${data['supplier'] ?? 'Admin Store'}',
+      pasarSupplier: data['pasar_supplier'] as String?,
     );
   }
 }

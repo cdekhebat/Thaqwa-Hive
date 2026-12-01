@@ -1,5 +1,7 @@
+import 'package:lucide_icons/lucide_icons.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
+import '../core/page_restore_observer.dart';
 
 import '../models/app_notification.dart';
 import '../models/app_user.dart';
@@ -29,6 +31,7 @@ class NotificationBell extends StatelessWidget {
               : '$unread unread notifications',
           onPressed: () => Navigator.of(context).push(
             MaterialPageRoute(
+              settings: rememberedPage('notifications'),
               builder: (_) =>
                   NotificationCenterScreen(user: user, database: db),
             ),
@@ -36,7 +39,7 @@ class NotificationBell extends StatelessWidget {
           icon: Badge(
             isLabelVisible: unread > 0,
             label: Text(unread > 99 ? '99+' : '$unread'),
-            child: const Icon(Icons.notifications_outlined),
+            child: const Icon(LucideIcons.bell),
           ),
         );
       },

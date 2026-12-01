@@ -1,8 +1,9 @@
+import 'package:lucide_icons/lucide_icons.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
-import '../../core/app_theme.dart';
 import '../../modules/excel_export/workbook_export.dart';
 import '../../widgets/order_components.dart';
+import '../../widgets/export_menu.dart';
 
 class PurchaseSummaryScreen extends StatefulWidget {
   const PurchaseSummaryScreen({super.key});
@@ -80,26 +81,23 @@ class _PurchaseSummaryScreenState extends State<PurchaseSummaryScreen> {
     appBar: AppBar(
       title: const Text('Purchase Totals'),
       actions: [
-        IconButton(
-          tooltip: 'Export Excel',
-          icon: const Icon(Icons.download_outlined),
-          onPressed: loading || rows.isEmpty
-              ? null
-              : () async {
-                  try {
-                    await WorkbookExport.shareOrder({
-                      'date': date.toIso8601String().substring(0, 10),
-                      'branch_id': 'All branches',
-                      'status': 'approved totals',
-                    }, rows);
-                  } catch (e) {
-                    if (context.mounted) {
-                      ScaffoldMessenger.of(
-                        context,
-                      ).showSnackBar(SnackBar(content: Text('$e')));
-                    }
-                  }
-                },
+        ExportMenu(
+          enabled: !loading && rows.isNotEmpty,
+          onSelected: (format) async {
+            try {
+              await WorkbookExport.sharePurchaseTotals(
+                date.toIso8601String().substring(0, 10),
+                rows,
+                format: format,
+              );
+            } catch (e) {
+              if (context.mounted) {
+                ScaffoldMessenger.of(
+                  context,
+                ).showSnackBar(SnackBar(content: Text('$e')));
+              }
+            }
+          },
         ),
       ],
     ),
@@ -108,22 +106,22 @@ class _PurchaseSummaryScreenState extends State<PurchaseSummaryScreen> {
         Padding(
           padding: const EdgeInsets.all(12),
           child: Material(
-            color: Colors.white,
+            color: Theme.of(context).colorScheme.surface,
             shape: RoundedRectangleBorder(
-              side: const BorderSide(color: AppColors.line),
+              side: BorderSide(color: Theme.of(context).dividerColor),
               borderRadius: BorderRadius.circular(8),
             ),
             child: ListTile(
-              leading: const Icon(
-                Icons.calendar_month_outlined,
-                color: AppColors.green,
+              leading: Icon(
+                LucideIcons.calendarDays,
+                color: Theme.of(context).colorScheme.primary,
               ),
               title: const Text(
                 'Purchase date',
                 style: TextStyle(fontWeight: FontWeight.w800),
               ),
               subtitle: Text(date.toIso8601String().substring(0, 10)),
-              trailing: const Icon(Icons.chevron_right),
+              trailing: const Icon(LucideIcons.chevronRight),
               onTap: () async {
                 final d = await showDatePicker(
                   context: context,
@@ -160,8 +158,8 @@ class _PurchaseSummaryScreenState extends State<PurchaseSummaryScreen> {
                           padding: const EdgeInsets.only(left: 8),
                           child: Text(
                             '${rows[i]['approved_qty']} ${rows[i]['unit_type']}',
-                            style: const TextStyle(
-                              color: AppColors.green,
+                            style: TextStyle(
+                              color: Theme.of(context).colorScheme.primary,
                               fontWeight: FontWeight.w900,
                             ),
                           ),

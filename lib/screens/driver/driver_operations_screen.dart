@@ -1,7 +1,8 @@
+import 'package:lucide_icons/lucide_icons.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 
-import '../../core/app_theme.dart';
+import '../../core/branch_label.dart';
 import '../../core/measurement_units.dart';
 import '../../core/responsive.dart';
 import '../../models/app_user.dart';
@@ -9,6 +10,9 @@ import '../../models/driver_manifest.dart';
 import '../../services/driver_workflow_service.dart';
 import '../../widgets/order_components.dart';
 import '../../widgets/notification_bell.dart';
+import '../../widgets/change_reason_dialog.dart';
+import '../../widgets/appearance_settings.dart';
+import '../orders/order_workspace_screen.dart';
 
 class DriverOperationsScreen extends StatefulWidget {
   const DriverOperationsScreen({
@@ -26,21 +30,37 @@ class DriverOperationsScreen extends StatefulWidget {
   State<DriverOperationsScreen> createState() => _DriverOperationsScreenState();
 }
 
-class _DriverOperationsScreenState extends State<DriverOperationsScreen> {
+class _DriverOperationsScreenState extends State<DriverOperationsScreen>
+    with SingleTickerProviderStateMixin {
   late final DriverWorkflowService service;
   late final Stream<QuerySnapshot<Map<String, dynamic>>> orderStream;
   final purchaseDrafts = <String, _QuantityDraft>{};
   final deliveryDrafts = <String, Map<String, _QuantityDraft>>{};
   String? selectedDate;
   bool busy = false;
+  bool expandPasar = true;
+  late final TabController shopTabs;
+  int selectedShop = 0;
 
   @override
   void initState() {
     super.initState();
+    shopTabs = TabController(length: 3, vsync: this);
+    shopTabs.addListener(() {
+      if (mounted && selectedShop != shopTabs.index) {
+        setState(() => selectedShop = shopTabs.index);
+      }
+    });
     service = DriverWorkflowService(
       widget.database ?? FirebaseFirestore.instance,
     );
     orderStream = service.orders(widget.user);
+  }
+
+  @override
+  void dispose() {
+    shopTabs.dispose();
+    super.dispose();
   }
 
   @override
@@ -51,16 +71,12 @@ class _DriverOperationsScreenState extends State<DriverOperationsScreen> {
         title: const Text('Driver Operations'),
         actions: [
           NotificationBell(user: widget.user, database: widget.database),
-          IconButton(
-            tooltip: 'Log out',
-            onPressed: widget.onLogout,
-            icon: const Icon(Icons.logout),
-          ),
+          SettingsButton(onLogout: widget.onLogout),
         ],
         bottom: const TabBar(
           tabs: [
-            Tab(icon: Icon(Icons.shopping_cart_outlined), text: 'Purchase'),
-            Tab(icon: Icon(Icons.local_shipping_outlined), text: 'Delivery'),
+            Tab(icon: Icon(LucideIcons.shoppingCart), text: 'Purchase'),
+            Tab(icon: Icon(LucideIcons.truck), text: 'Delivery'),
           ],
         ),
       ),
@@ -70,7 +86,7 @@ class _DriverOperationsScreenState extends State<DriverOperationsScreen> {
           builder: (context, orderSnapshot) {
             if (orderSnapshot.hasError) {
               return _Message(
-                icon: Icons.lock_outline,
+                icon: LucideIcons.lock,
                 text:
                     'Unable to load assigned orders. Ask the admin to confirm '
                     'that this account is active with the Driver role.',
@@ -81,7 +97,7 @@ class _DriverOperationsScreenState extends State<DriverOperationsScreen> {
             }
             if (orderSnapshot.data!.docs.isEmpty) {
               return const _Message(
-                icon: Icons.inventory_2_outlined,
+                icon: LucideIcons.package,
                 text: 'No orders are assigned to you yet.',
               );
             }
@@ -90,7 +106,7 @@ class _DriverOperationsScreenState extends State<DriverOperationsScreen> {
               builder: (context, manifestSnapshot) {
                 if (manifestSnapshot.hasError) {
                   return _Message(
-                    icon: Icons.error_outline,
+                    icon: LucideIcons.alertCircle,
                     text:
                         'Could not prepare the Driver checklist. '
                         '${manifestSnapshot.error}',
@@ -136,20 +152,25 @@ class _DriverOperationsScreenState extends State<DriverOperationsScreen> {
   );
 
   Widget _purchaseView(DriverManifest manifest, String date) {
-    final lines = manifest.purchaseLines(date);
+    final lines = manifest.purchaseLines(date, includeConfirmed: true);
     if (lines.isEmpty) {
       final hasDelivery = manifest.deliveryOrders(date).isNotEmpty;
       return _Message(
-        icon: hasDelivery ? Icons.task_alt : Icons.shopping_cart_outlined,
+        icon: hasDelivery ? LucideIcons.checkCircle : LucideIcons.shoppingCart,
         text: hasDelivery
             ? 'Purchase list confirmed. Continue in the Delivery tab.'
             : 'No assigned purchase list for this date.',
       );
     }
     const suppliers = ['Pasar', 'Balaji', 'Admin Store'];
-    final allChecked = lines.every(
-      (line) => purchaseDrafts.containsKey(line.id),
-    );
+    final shopLines = lines
+        .where((line) => line.supplier == suppliers[selectedShop])
+        .toList();
+    final pendingLines = shopLines
+        .where((line) => !_purchaseSaved(line))
+        .toList();
+    final checked = shopLines.where(_purchaseChecked).length;
+    final allChecked = shopLines.isNotEmpty && checked == shopLines.length;
     return Column(
       children: [
         Padding(
@@ -158,79 +179,81 @@ class _DriverOperationsScreenState extends State<DriverOperationsScreen> {
             children: [
               Expanded(
                 child: Text(
-                  '${lines.length} branch items to purchase',
-                  style: const TextStyle(
-                    color: AppColors.muted,
+                  '$checked / ${shopLines.length} ${suppliers[selectedShop]} items checked',
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
                     fontWeight: FontWeight.w700,
                   ),
                 ),
               ),
               TextButton.icon(
-                onPressed: () => setState(() {
-                  for (final line in lines) {
-                    purchaseDrafts[line.id] = _QuantityDraft(
-                      line.approvedQty,
-                      line.unit,
-                    );
-                  }
-                }),
-                icon: const Icon(Icons.done_all, size: 18),
+                onPressed: busy || pendingLines.isEmpty
+                    ? null
+                    : () => setState(() {
+                        for (final line in pendingLines) {
+                          purchaseDrafts.putIfAbsent(
+                            line.id,
+                            () => _QuantityDraft(line.approvedQty, line.unit),
+                          );
+                        }
+                      }),
+                icon: const Icon(LucideIcons.checkCheck, size: 18),
                 label: const Text('All correct'),
               ),
             ],
           ),
         ),
         Expanded(
-          child: DefaultTabController(
-            length: suppliers.length,
-            child: Column(
-              children: [
-                const Material(
-                  color: Colors.white,
-                  child: TabBar(
-                    isScrollable: true,
-                    tabAlignment: TabAlignment.start,
-                    tabs: [
-                      Tab(text: 'Pasar'),
-                      Tab(text: 'Balaji'),
-                      Tab(text: 'Admin Store'),
-                    ],
-                  ),
+          child: Column(
+            children: [
+              Material(
+                color: Theme.of(context).colorScheme.surface,
+                child: TabBar(
+                  controller: shopTabs,
+                  isScrollable: true,
+                  tabAlignment: TabAlignment.start,
+                  tabs: const [
+                    Tab(text: 'Pasar'),
+                    Tab(text: 'Balaji'),
+                    Tab(text: 'Admin Store'),
+                  ],
                 ),
-                Expanded(
-                  child: TabBarView(
-                    children: [
-                      for (final supplier in suppliers)
-                        _supplierList(
-                          supplier,
-                          lines
-                              .where((line) => line.supplier == supplier)
-                              .toList(),
-                        ),
-                    ],
-                  ),
+              ),
+              Expanded(
+                child: TabBarView(
+                  controller: shopTabs,
+                  children: [
+                    for (final supplier in suppliers)
+                      _supplierList(
+                        supplier,
+                        lines
+                            .where((line) => line.supplier == supplier)
+                            .toList(),
+                        manifest.branches,
+                      ),
+                  ],
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
         SafeArea(
           top: false,
           minimum: const EdgeInsets.fromLTRB(12, 8, 12, 12),
           child: FilledButton.icon(
-            onPressed: busy || !allChecked
+            onPressed: busy || !allChecked || pendingLines.isEmpty
                 ? null
-                : () => _confirmPurchases(manifest, date, lines),
+                : () => _confirmPurchases(manifest, date, pendingLines),
             icon: busy
                 ? const SizedBox.square(
                     dimension: 18,
                     child: CircularProgressIndicator(strokeWidth: 2),
                   )
-                : const Icon(Icons.inventory_outlined),
+                : const Icon(LucideIcons.package),
             label: Text(
-              allChecked
-                  ? 'Confirm purchase list'
-                  : 'Check all ${lines.length} branch items',
+              shopLines.isNotEmpty && pendingLines.isEmpty
+                  ? '${suppliers[selectedShop]} confirmed'
+                  : 'Confirm ${suppliers[selectedShop]}',
             ),
           ),
         ),
@@ -238,80 +261,291 @@ class _DriverOperationsScreenState extends State<DriverOperationsScreen> {
     );
   }
 
-  Widget _supplierList(String supplier, List<DriverManifestLine> lines) {
+  bool _purchaseSaved(DriverManifestLine line) =>
+      line.purchaseConfirmed ||
+      ['collected', 'completed'].contains(line.orderStatus);
+
+  bool _purchaseChecked(DriverManifestLine line) =>
+      _purchaseSaved(line) || purchaseDrafts.containsKey(line.id);
+
+  Widget _supplierList(
+    String supplier,
+    List<DriverManifestLine> lines,
+    Map<String, String> activeBranches,
+  ) {
     if (lines.isEmpty) {
       return _Message(
-        icon: Icons.inventory_2_outlined,
+        icon: LucideIcons.package,
         text: 'No items assigned from $supplier.',
+      );
+    }
+    if (supplier == 'Pasar') {
+      final groups = <String, List<DriverManifestLine>>{};
+      final branches = <String, String>{...activeBranches};
+      for (final line in lines) {
+        branches[line.branchId] = line.branchName;
+        groups
+            .putIfAbsent(line.pasarSupplier ?? 'Earlier items', () => [])
+            .add(line);
+      }
+      final suppliers = groups.keys.toList()..sort();
+      final branchIds = branches.keys.toList()..sort();
+      return ListView(
+        padding: const EdgeInsets.all(12),
+        children: [
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton.icon(
+              onPressed: () => setState(() => expandPasar = !expandPasar),
+              icon: Icon(
+                expandPasar
+                    ? LucideIcons.chevronsUpDown
+                    : LucideIcons.chevronsDownUp,
+              ),
+              label: Text(expandPasar ? 'Collapse all' : 'Expand all'),
+            ),
+          ),
+          for (final group in suppliers)
+            ExpansionTile(
+              key: ValueKey('$group-$expandPasar'),
+              initiallyExpanded: expandPasar,
+              title: Text(
+                group,
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+              children: [
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: DataTable(
+                    columnSpacing: 12,
+                    columns: [
+                      const DataColumn(label: Text('Item')),
+                      const DataColumn(label: Text('Unit')),
+                      for (final id in branchIds)
+                        DataColumn(
+                          label: Tooltip(
+                            message: branches[id]!,
+                            child: Text(compactBranchLabel(id, branches[id]!)),
+                          ),
+                        ),
+                      const DataColumn(label: Text('Total')),
+                    ],
+                    rows: [
+                      for (final itemName
+                          in (groups[group]!
+                              .map((l) => l.itemName)
+                              .toSet()
+                              .toList()
+                            ..sort()))
+                        for (final unit
+                            in groups[group]!
+                                .where((l) => l.itemName == itemName)
+                                .map((l) => l.unit)
+                                .toSet())
+                          _pasarRow(
+                            itemName,
+                            unit,
+                            groups[group]!
+                                .where(
+                                  (l) =>
+                                      l.itemName == itemName && l.unit == unit,
+                                )
+                                .toList(),
+                            branchIds,
+                          ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+        ],
       );
     }
     return ListView.builder(
       padding: const EdgeInsets.all(12),
       itemCount: lines.length,
       itemBuilder: (context, index) {
-        final line = lines[index];
-        final draft = purchaseDrafts[line.id];
-        final shortage = draft != null && draft.quantity < line.approvedQty;
-        return Container(
-          margin: const EdgeInsets.only(bottom: 7),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            border: Border.all(
-              color: shortage ? const Color(0xFFE7B5B5) : AppColors.line,
+        return _purchaseLine(lines[index]);
+      },
+    );
+  }
+
+  DataRow _pasarRow(
+    String name,
+    String unit,
+    List<DriverManifestLine> lines,
+    List<String> branchIds,
+  ) {
+    final allChecked = lines.every(_purchaseChecked);
+    return DataRow(
+      cells: [
+        DataCell(Text(name)),
+        DataCell(Text(unit)),
+        for (final branch in branchIds)
+          DataCell(
+            _pasarBranchCell(
+              lines.where((line) => line.branchId == branch).toList(),
+              '$name-$unit',
+              branch,
             ),
-            borderRadius: BorderRadius.circular(8),
           ),
-          child: CheckboxListTile(
-            key: Key('purchase-${line.id}'),
-            value: draft != null,
-            onChanged: busy
-                ? null
-                : (checked) => setState(() {
+        DataCell(
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Checkbox(
+                key: ValueKey('pasar-total-$name-$unit'),
+                value: allChecked,
+                onChanged: null,
+              ),
+              Text(_purchaseTotal(lines)),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _pasarBranchCell(
+    List<DriverManifestLine> lines,
+    String name,
+    String branch,
+  ) {
+    if (lines.isEmpty) return const Text('-');
+    final allChecked = lines.every(_purchaseChecked);
+    final allSaved = lines.every(_purchaseSaved);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Checkbox(
+          key: ValueKey('pasar-check-$name-$branch'),
+          value: allChecked,
+          onChanged: busy || allSaved
+              ? null
+              : (checked) => setState(() {
+                  for (final line in lines) {
+                    if (_purchaseSaved(line)) continue;
                     if (checked == true) {
-                      purchaseDrafts[line.id] = _QuantityDraft(
-                        line.approvedQty,
-                        line.unit,
+                      purchaseDrafts.putIfAbsent(
+                        line.id,
+                        () => _QuantityDraft(line.approvedQty, line.unit),
                       );
                     } else {
                       purchaseDrafts.remove(line.id);
                     }
-                  }),
-            controlAffinity: ListTileControlAffinity.leading,
-            contentPadding: const EdgeInsets.only(left: 8, right: 4),
-            title: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    line.itemName,
-                    style: const TextStyle(fontWeight: FontWeight.w800),
-                  ),
-                ),
-                Text(
-                  draft == null
-                      ? '${_qty(line.approvedQty)} ${line.unit}'
-                      : '${_qty(draft.quantity)} ${draft.unit}',
-                  style: TextStyle(
-                    color: shortage ? Colors.red.shade700 : AppColors.green,
-                    fontWeight: FontWeight.w900,
-                  ),
-                ),
-              ],
-            ),
-            subtitle: Padding(
-              padding: const EdgeInsets.only(top: 3),
+                  }
+                }),
+        ),
+        Text(_purchaseTotal(lines)),
+      ],
+    );
+  }
+
+  String _purchaseTotal(Iterable<DriverManifestLine> lines) {
+    final totals = <String, double>{};
+    for (final line in lines) {
+      final draft = purchaseDrafts[line.id];
+      final unit =
+          (draft?.unit ??
+                  (_purchaseSaved(line) ? line.purchasedUnit : line.unit))
+              .trim()
+              .toLowerCase();
+      final key = unit == 'g'
+          ? 'kg'
+          : unit == 'ml'
+          ? 'litre'
+          : unit;
+      final factor = unit == 'g' || unit == 'ml' ? 0.001 : 1.0;
+      totals[key] =
+          (totals[key] ?? 0) +
+          (draft?.quantity ??
+                  (_purchaseSaved(line)
+                      ? line.purchasedQty
+                      : line.approvedQty)) *
+              factor;
+    }
+    return totals.entries
+        .map(
+          (e) =>
+              '${e.value.toStringAsFixed(3).replaceFirst(RegExp(r'\.?0+$'), '')} ${e.key}',
+        )
+        .join(' + ');
+  }
+
+  Widget _purchaseLine(DriverManifestLine line) {
+    final draft = purchaseDrafts[line.id];
+    final saved = _purchaseSaved(line);
+    final shortage = draft != null && draft.quantity < line.approvedQty;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 7),
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surface,
+        border: Border.all(
+          color: shortage
+              ? const Color(0xFFE7B5B5)
+              : Theme.of(context).dividerColor,
+        ),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: CheckboxListTile(
+        key: Key('purchase-${line.id}'),
+        value: saved || draft != null,
+        onChanged: busy || saved
+            ? null
+            : (checked) => setState(() {
+                if (checked == true) {
+                  purchaseDrafts[line.id] = _QuantityDraft(
+                    line.approvedQty,
+                    line.unit,
+                  );
+                } else {
+                  purchaseDrafts.remove(line.id);
+                }
+              }),
+        controlAffinity: ListTileControlAffinity.leading,
+        contentPadding: const EdgeInsets.only(left: 8, right: 4),
+        title: Row(
+          children: [
+            Expanded(
               child: Text(
-                '${line.branchName}  |  Required ${_qty(line.approvedQty)} ${line.unit}',
-                style: const TextStyle(fontSize: 11, color: AppColors.muted),
+                line.itemName,
+                style: const TextStyle(fontWeight: FontWeight.w800),
               ),
             ),
-            secondary: IconButton(
-              tooltip: 'Adjust purchased quantity and unit',
-              icon: const Icon(Icons.tune, color: AppColors.green),
-              onPressed: busy ? null : () => _adjustPurchase(line),
+            Text(
+              saved
+                  ? '${_qty(line.purchasedQty)} ${line.purchasedUnit}'
+                  : draft == null
+                  ? '${_qty(line.approvedQty)} ${line.unit}'
+                  : '${_qty(draft.quantity)} ${draft.unit}',
+              style: TextStyle(
+                color: shortage
+                    ? Theme.of(context).colorScheme.error
+                    : Theme.of(context).colorScheme.primary,
+                fontWeight: FontWeight.w900,
+              ),
+            ),
+          ],
+        ),
+        subtitle: Padding(
+          padding: const EdgeInsets.only(top: 3),
+          child: Text(
+            '${line.branchName}  |  Required ${_qty(line.approvedQty)} ${line.unit}',
+            style: TextStyle(
+              fontSize: 11,
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
             ),
           ),
-        );
-      },
+        ),
+        secondary: IconButton(
+          tooltip: 'Adjust purchased quantity and unit',
+          icon: Icon(
+            LucideIcons.slidersHorizontal,
+            color: Theme.of(context).colorScheme.primary,
+          ),
+          onPressed: busy || saved ? null : () => _adjustPurchase(line),
+        ),
+      ),
     );
   }
 
@@ -319,7 +553,7 @@ class _DriverOperationsScreenState extends State<DriverOperationsScreen> {
     final orders = manifest.deliveryOrders(date);
     if (orders.isEmpty) {
       return const _Message(
-        icon: Icons.local_shipping_outlined,
+        icon: LucideIcons.truck,
         text:
             'No branch deliveries are ready. Confirm the purchase list first.',
       );
@@ -363,8 +597,8 @@ class _DriverOperationsScreenState extends State<DriverOperationsScreen> {
         return Container(
           margin: const EdgeInsets.only(bottom: 10),
           decoration: BoxDecoration(
-            color: Colors.white,
-            border: Border.all(color: AppColors.line),
+            color: Theme.of(context).colorScheme.surface,
+            border: Border.all(color: Theme.of(context).dividerColor),
             borderRadius: BorderRadius.circular(8),
           ),
           child: ExpansionTile(
@@ -374,19 +608,37 @@ class _DriverOperationsScreenState extends State<DriverOperationsScreen> {
             shape: const Border(),
             collapsedShape: const Border(),
             leading: Icon(
-              completed ? Icons.task_alt : Icons.store_outlined,
-              color: AppColors.green,
+              completed ? LucideIcons.checkCircle : LucideIcons.store,
+              color: Theme.of(context).colorScheme.primary,
             ),
-            title: Text(
-              order.branchName,
-              style: const TextStyle(fontWeight: FontWeight.w900),
+            title: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    order.branchName,
+                    style: const TextStyle(fontWeight: FontWeight.w900),
+                  ),
+                ),
+                if (order.adjusted)
+                  Tooltip(
+                    message: 'Quantity adjusted',
+                    child: Icon(
+                      LucideIcons.info,
+                      size: 20,
+                      color: Theme.of(context).colorScheme.primary,
+                    ),
+                  ),
+              ],
             ),
             subtitle: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  '${lines.length} items | Order ${order.id}',
-                  style: const TextStyle(color: AppColors.muted, fontSize: 11),
+                  '${lines.length} items${order.createdAtText.isEmpty ? '' : ' | ${order.createdAtText}'}',
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    fontSize: 11,
+                  ),
                 ),
                 const SizedBox(height: 4),
                 OrderStatusChip(status: order.status),
@@ -394,6 +646,21 @@ class _DriverOperationsScreenState extends State<DriverOperationsScreen> {
             ),
             children: [
               const Divider(height: 1),
+              TextButton.icon(
+                onPressed: busy
+                    ? null
+                    : () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => OrderWorkspaceScreen(
+                            user: widget.user,
+                            orderId: order.id,
+                            database: widget.database,
+                          ),
+                        ),
+                      ),
+                icon: const Icon(LucideIcons.history),
+                label: const Text('Order history'),
+              ),
               for (final line in lines)
                 _deliveryLine(order, line, draft, completed),
               if (hasShortage)
@@ -401,7 +668,11 @@ class _DriverOperationsScreenState extends State<DriverOperationsScreen> {
                   padding: EdgeInsets.fromLTRB(12, 4, 12, 8),
                   child: Row(
                     children: [
-                      Icon(Icons.warning_amber, size: 17, color: Colors.red),
+                      Icon(
+                        LucideIcons.alertTriangle,
+                        size: 17,
+                        color: Colors.red,
+                      ),
                       SizedBox(width: 6),
                       Text(
                         'Delivery shortage recorded',
@@ -420,8 +691,8 @@ class _DriverOperationsScreenState extends State<DriverOperationsScreen> {
                   child: FilledButton.icon(
                     onPressed: busy || !allChecked
                         ? null
-                        : () => _confirmDelivery(order, draft),
-                    icon: const Icon(Icons.task_alt),
+                        : () => _confirmDelivery(order, draft, lines),
+                    icon: const Icon(LucideIcons.checkCircle),
                     label: Text(
                       allChecked
                           ? 'Confirm ${order.branchName} delivery'
@@ -472,7 +743,10 @@ class _DriverOperationsScreenState extends State<DriverOperationsScreen> {
       ),
       subtitle: Text(
         '${line.supplier} | Purchased ${_qty(line.purchasedQty)} ${line.purchasedUnit}',
-        style: const TextStyle(fontSize: 11, color: AppColors.muted),
+        style: TextStyle(
+          fontSize: 11,
+          color: Theme.of(context).colorScheme.onSurfaceVariant,
+        ),
       ),
       secondary: Row(
         mainAxisSize: MainAxisSize.min,
@@ -481,14 +755,19 @@ class _DriverOperationsScreenState extends State<DriverOperationsScreen> {
             Text(
               '${_qty(delivered.quantity)} ${delivered.unit}',
               style: TextStyle(
-                color: shortage ? Colors.red.shade700 : AppColors.green,
+                color: shortage
+                    ? Theme.of(context).colorScheme.error
+                    : Theme.of(context).colorScheme.primary,
                 fontWeight: FontWeight.w900,
               ),
             ),
-          if (!completed && line.purchasedQty > 0)
+          if (!completed && line.purchasedQty > 0 && line.supplier != 'Pasar')
             IconButton(
               tooltip: 'Adjust delivered quantity',
-              icon: const Icon(Icons.tune, color: AppColors.green),
+              icon: Icon(
+                LucideIcons.slidersHorizontal,
+                color: Theme.of(context).colorScheme.primary,
+              ),
               onPressed: busy ? null : () => _adjustDelivery(line, draft),
             ),
         ],
@@ -607,6 +886,8 @@ class _DriverOperationsScreenState extends State<DriverOperationsScreen> {
       final draft = purchaseDrafts[line.id]!;
       return draft.quantity != line.approvedQty || draft.unit != line.unit;
     });
+    final reason = changed ? await askChangeReason(context) : '';
+    if (reason == null || !mounted) return;
     final confirmed = await _confirm(
       'Confirm purchase list?',
       changed
@@ -619,12 +900,20 @@ class _DriverOperationsScreenState extends State<DriverOperationsScreen> {
       await service.confirmPurchases(
         user: widget.user,
         orders: manifest.assignments
-            .where((order) => order.date == date && order.status == 'assigned')
+            .where(
+              (order) =>
+                  order.date == date &&
+                  order.status == 'assigned' &&
+                  lines.any((line) => line.orderId == order.id),
+            )
             .toList(),
         allocations: allocations,
         units: units,
+        changeReason: reason,
       );
-      purchaseDrafts.clear();
+      for (final line in lines) {
+        purchaseDrafts.remove(line.id);
+      }
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Purchase checklist confirmed.')),
@@ -640,7 +929,16 @@ class _DriverOperationsScreenState extends State<DriverOperationsScreen> {
   Future<void> _confirmDelivery(
     DriverAssignment order,
     Map<String, _QuantityDraft> drafts,
+    List<DriverManifestLine> lines,
   ) async {
+    final changed = lines.any((line) {
+      final draft = drafts[line.id];
+      return draft != null &&
+          (draft.quantity != line.purchasedQty ||
+              draft.unit != line.purchasedUnit);
+    });
+    final reason = changed ? await askChangeReason(context) : '';
+    if (reason == null || !mounted) return;
     final confirmed = await _confirm(
       'Confirm branch delivery?',
       'The delivered quantities will be saved for ${order.branchName}.',
@@ -657,6 +955,7 @@ class _DriverOperationsScreenState extends State<DriverOperationsScreen> {
         units: {
           for (final entry in drafts.entries) entry.key: entry.value.unit,
         },
+        changeReason: reason,
       );
       deliveryDrafts.remove(order.id);
       if (mounted) {
@@ -712,12 +1011,12 @@ class _DateBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Material(
-    color: AppColors.paleGreen,
+    color: Theme.of(context).colorScheme.surfaceContainerHighest,
     child: Padding(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
       child: Row(
         children: [
-          const Icon(Icons.calendar_today_outlined, size: 18),
+          const Icon(LucideIcons.calendarDays, size: 18),
           const SizedBox(width: 8),
           const Text(
             'Order date',
@@ -760,7 +1059,7 @@ class _Message extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 38, color: AppColors.green),
+          Icon(icon, size: 38, color: Theme.of(context).colorScheme.primary),
           const SizedBox(height: 12),
           Text(text, textAlign: TextAlign.center),
         ],

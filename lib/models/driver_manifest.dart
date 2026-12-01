@@ -6,6 +6,8 @@ class DriverAssignment {
     required this.date,
     required this.status,
     required this.revision,
+    this.adjusted = false,
+    this.createdAtText = '',
   });
 
   final String id;
@@ -14,6 +16,8 @@ class DriverAssignment {
   final String date;
   final String status;
   final int revision;
+  final bool adjusted;
+  final String createdAtText;
 }
 
 class DriverManifestLine {
@@ -29,11 +33,13 @@ class DriverManifestLine {
     required this.category,
     required this.unit,
     required this.supplier,
+    this.pasarSupplier,
     required this.approvedQty,
     required this.purchasedQty,
     required this.purchasedUnit,
     required this.deliveredQty,
     required this.deliveredUnit,
+    this.purchaseConfirmed = false,
   });
 
   final String id;
@@ -47,29 +53,42 @@ class DriverManifestLine {
   final String category;
   final String unit;
   final String supplier;
+  final String? pasarSupplier;
   final double approvedQty;
   final double purchasedQty;
   final String purchasedUnit;
   final double deliveredQty;
   final String deliveredUnit;
+  final bool purchaseConfirmed;
 }
 
 class DriverManifest {
-  const DriverManifest({required this.assignments, required this.lines});
+  const DriverManifest({
+    required this.assignments,
+    required this.lines,
+    this.branches = const {},
+  });
 
   final List<DriverAssignment> assignments;
   final List<DriverManifestLine> lines;
+  final Map<String, String> branches;
 
   List<String> get dates =>
       assignments.map((order) => order.date).toSet().toList()
         ..sort((a, b) => b.compareTo(a));
 
-  List<DriverManifestLine> purchaseLines(String date) {
+  List<DriverManifestLine> purchaseLines(
+    String date, {
+    bool includeConfirmed = false,
+  }) {
     final result = lines
         .where(
           (line) =>
               line.date == date &&
-              line.orderStatus == 'assigned' &&
+              (line.orderStatus == 'assigned' ||
+                  (includeConfirmed &&
+                      ['collected', 'completed'].contains(line.orderStatus))) &&
+              (includeConfirmed || !line.purchaseConfirmed) &&
               line.approvedQty > 0,
         )
         .toList();

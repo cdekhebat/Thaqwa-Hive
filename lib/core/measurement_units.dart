@@ -14,6 +14,20 @@ class MeasurementUnits {
     'bottle',
     'tray',
     'dozen',
+    'tin',
+    'piece',
+    'roll',
+    'tub',
+    'kotak',
+    'biji',
+    'pkt',
+    'guni',
+    'ikat',
+    'ektu',
+    'pcs',
+    'block',
+    'kota',
+    'cheef',
   ];
 
   static String normalize(Object? value) {

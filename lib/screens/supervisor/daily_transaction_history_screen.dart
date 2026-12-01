@@ -1,6 +1,7 @@
+import 'package:lucide_icons/lucide_icons.dart';
 import 'package:flutter/material.dart';
+import '../../core/page_restore_observer.dart';
 
-import '../../core/app_theme.dart';
 import '../../models/app_user.dart';
 import '../../models/daily_transaction.dart';
 import '../../services/daily_transaction_service.dart';
@@ -22,7 +23,7 @@ class DailyTransactionHistoryScreen extends StatelessWidget {
       appBar: AppBar(
         leading: IconButton(
           tooltip: 'Back',
-          icon: const Icon(Icons.arrow_back),
+          icon: const Icon(LucideIcons.arrowLeft),
           onPressed: () => Navigator.of(context).maybePop(),
         ),
         title: const Text('Daily History'),
@@ -53,6 +54,9 @@ class DailyTransactionHistoryScreen extends StatelessWidget {
                 onTap: () {
                   Navigator.of(context).push(
                     MaterialPageRoute(
+                      settings: rememberedPage('sv_daily_review', {
+                        'id': transaction.id,
+                      }),
                       builder: (_) => DailyTransactionSubmittedScreen(
                         transaction: transaction,
                       ),
@@ -77,9 +81,9 @@ class _TransactionRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: Colors.white,
+      color: Theme.of(context).colorScheme.surface,
       shape: RoundedRectangleBorder(
-        side: const BorderSide(color: AppColors.line),
+        side: BorderSide(color: Theme.of(context).dividerColor),
         borderRadius: BorderRadius.circular(10),
       ),
       child: InkWell(
@@ -89,7 +93,10 @@ class _TransactionRow extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           child: Row(
             children: [
-              const Icon(Icons.payments_outlined, color: AppColors.green),
+              Icon(
+                LucideIcons.banknote,
+                color: Theme.of(context).colorScheme.primary,
+              ),
               const SizedBox(width: 10),
               Expanded(
                 child: Column(
@@ -101,15 +108,18 @@ class _TransactionRow extends StatelessWidget {
                     ),
                     Text(
                       'Sales RM ${transaction.totalSales.toStringAsFixed(2)}',
-                      style: const TextStyle(
-                        color: AppColors.muted,
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
                         fontSize: 12,
                       ),
                     ),
                   ],
                 ),
               ),
-              const Icon(Icons.chevron_right, color: AppColors.muted),
+              Icon(
+                LucideIcons.chevronRight,
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
             ],
           ),
         ),

@@ -7,6 +7,7 @@ class AppUser {
     required this.branchId,
     required this.driverCode,
     this.active = true,
+    this.deleted = false,
   });
 
   final String uid;
@@ -16,6 +17,7 @@ class AppUser {
   final String branchId;
   final String driverCode;
   final bool active;
+  final bool deleted;
 
   factory AppUser.fromMap(String uid, Map<String, dynamic> data) {
     return AppUser(
@@ -26,6 +28,7 @@ class AppUser {
       branchId: '${data['branch_id'] ?? ''}',
       driverCode: '${data['driver_code'] ?? ''}',
       active: data['active'] == true,
+      deleted: data['deleted'] == true,
     );
   }
 }

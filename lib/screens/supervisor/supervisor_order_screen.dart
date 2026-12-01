@@ -1,5 +1,8 @@
+import 'package:lucide_icons/lucide_icons.dart';
 import 'dart:async';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
+import '../../core/page_restore_observer.dart';
 
 import '../../core/app_theme.dart';
 import '../../models/app_user.dart';
@@ -37,25 +40,43 @@ class _SupervisorOrderScreenState extends State<SupervisorOrderScreen> {
   @override
   void initState() {
     super.initState();
-    catalog = widget.itemService.activeItems().listen(
-      (value) {
-        if (!mounted) return;
-        setState(() {
-          items = value;
-          loading = false;
-          catalogError = null;
-        });
-      },
-      onError: (Object error) {
-        if (mounted) {
-          setState(() {
-            loading = false;
-            catalogError =
-                'Unable to load inventory. Check your connection and try again.';
-          });
-        }
-      },
-    );
+    _listenToCatalog();
+  }
+
+  void _listenToCatalog() {
+    catalog?.cancel();
+    loading = true;
+    catalogError = null;
+    catalog = widget.itemService
+        .activeItemsForBranch(widget.user.branchId)
+        .listen(
+          (value) {
+            if (!mounted) return;
+            setState(() {
+              items = value;
+              loading = false;
+              catalogError = null;
+            });
+          },
+          onError: (Object error) {
+            if (mounted) {
+              setState(() {
+                loading = false;
+                catalogError = switch (error) {
+                  FirebaseException(code: 'permission-denied') =>
+                    'Inventory access was denied. Ask the owner to check your branch assignment. (permission-denied)',
+                  FirebaseException(code: 'unavailable') =>
+                    'The inventory service is temporarily unavailable. Check your connection. (unavailable)',
+                  FirebaseException(:final code) =>
+                    'Could not load inventory. Firebase error: $code',
+                  StateError() => error.message.toString(),
+                  _ =>
+                    'Could not load inventory. Please retry or sign in again.',
+                };
+              });
+            }
+          },
+        );
   }
 
   String activeSupplier = 'Pasar';
@@ -87,7 +108,7 @@ class _SupervisorOrderScreenState extends State<SupervisorOrderScreen> {
     return Scaffold(
       appBar: AppBar(
         leading: IconButton(
-          icon: const Icon(Icons.arrow_back),
+          icon: const Icon(LucideIcons.arrowLeft),
           onPressed: () => Navigator.of(context).maybePop(),
         ),
         title: const Text('Create Branch Order'),
@@ -105,7 +126,7 @@ class _SupervisorOrderScreenState extends State<SupervisorOrderScreen> {
                     children: [
                       Expanded(
                         child: ElevatedButton.icon(
-                          icon: const Icon(Icons.inventory_2_outlined),
+                          icon: const Icon(LucideIcons.package),
                           label: const Text('Inventory'),
                           onPressed: () => setState(() => showCart = false),
                         ),
@@ -113,7 +134,7 @@ class _SupervisorOrderScreenState extends State<SupervisorOrderScreen> {
                       const SizedBox(width: 8),
                       Expanded(
                         child: OutlinedButton.icon(
-                          icon: const Icon(Icons.shopping_cart_outlined),
+                          icon: const Icon(LucideIcons.shoppingCart),
                           label: Text('Cart ${cart.length}'),
                           onPressed: () => setState(() => showCart = true),
                         ),
@@ -126,7 +147,7 @@ class _SupervisorOrderScreenState extends State<SupervisorOrderScreen> {
                     onChanged: (_) => setState(() {}),
                     decoration: const InputDecoration(
                       hintText: 'Search item or category',
-                      prefixIcon: Icon(Icons.search),
+                      prefixIcon: Icon(LucideIcons.search),
                     ),
                   ),
                 ],
@@ -144,9 +165,11 @@ class _SupervisorOrderScreenState extends State<SupervisorOrderScreen> {
             ),
             Container(
               padding: const EdgeInsets.all(12),
-              decoration: const BoxDecoration(
-                color: Colors.white,
-                border: Border(top: BorderSide(color: AppColors.line)),
+              decoration: BoxDecoration(
+                color: Theme.of(context).colorScheme.surface,
+                border: Border(
+                  top: BorderSide(color: Theme.of(context).dividerColor),
+                ),
               ),
               child: Row(
                 children: [
@@ -170,7 +193,7 @@ class _SupervisorOrderScreenState extends State<SupervisorOrderScreen> {
                     SizedBox(
                       width: 150,
                       child: OutlinedButton.icon(
-                        icon: const Icon(Icons.shopping_cart_outlined),
+                        icon: const Icon(LucideIcons.shoppingCart),
                         label: Text('Cart ${cart.length}'),
                         onPressed: () => setState(() => showCart = true),
                       ),
@@ -186,7 +209,25 @@ class _SupervisorOrderScreenState extends State<SupervisorOrderScreen> {
 
   Widget _inventoryList() {
     if (loading) return const Center(child: CircularProgressIndicator());
-    if (catalogError != null) return Center(child: Text(catalogError!));
+    if (catalogError != null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(catalogError!, textAlign: TextAlign.center),
+              const SizedBox(height: 12),
+              OutlinedButton.icon(
+                onPressed: () => setState(_listenToCatalog),
+                icon: const Icon(LucideIcons.refreshCw),
+                label: const Text('Retry'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
     final visibleItems = filteredItems;
     if (visibleItems.isEmpty) {
       return Center(
@@ -197,8 +238,8 @@ class _SupervisorOrderScreenState extends State<SupervisorOrderScreen> {
                 ? 'No $activeSupplier items yet.'
                 : 'No matching $activeSupplier item found.',
             textAlign: TextAlign.center,
-            style: const TextStyle(
-              color: AppColors.muted,
+            style: TextStyle(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
               fontWeight: FontWeight.w700,
             ),
           ),
@@ -221,8 +262,8 @@ class _SupervisorOrderScreenState extends State<SupervisorOrderScreen> {
                 padding: const EdgeInsets.only(top: 10, bottom: 5),
                 child: Text(
                   item.category.toUpperCase(),
-                  style: const TextStyle(
-                    color: AppColors.green,
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.primary,
                     fontSize: 12,
                     fontWeight: FontWeight.w900,
                   ),
@@ -312,6 +353,7 @@ class _SupervisorOrderScreenState extends State<SupervisorOrderScreen> {
       if (!mounted) return;
       Navigator.of(context).pushReplacement(
         MaterialPageRoute(
+          settings: rememberedPage('sv_submitted', {'id': orderId}),
           builder: (_) => OrderSubmittedScreen(orderId: orderId, lines: lines),
         ),
       );
@@ -344,10 +386,14 @@ class _BookmarkTab extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 3),
       child: Material(
-        color: selected ? Colors.white : AppColors.paleGreen,
+        color: selected
+            ? Theme.of(context).colorScheme.surface
+            : Theme.of(context).colorScheme.surfaceContainerHighest,
         shape: RoundedRectangleBorder(
           side: BorderSide(
-            color: selected ? AppColors.green : AppColors.line,
+            color: selected
+                ? Theme.of(context).colorScheme.primary
+                : Theme.of(context).dividerColor,
             width: selected ? 1.4 : 1,
           ),
           borderRadius: const BorderRadius.vertical(top: Radius.circular(12)),
@@ -365,7 +411,9 @@ class _BookmarkTab extends StatelessWidget {
                     label,
                     textAlign: TextAlign.center,
                     style: TextStyle(
-                      color: selected ? AppColors.green : AppColors.text,
+                      color: selected
+                          ? Theme.of(context).colorScheme.primary
+                          : Theme.of(context).colorScheme.onSurface,
                       fontWeight: FontWeight.w900,
                     ),
                   ),
@@ -378,13 +426,17 @@ class _BookmarkTab extends StatelessWidget {
                       vertical: 2,
                     ),
                     decoration: BoxDecoration(
-                      color: selected ? AppColors.green : Colors.white,
+                      color: selected
+                          ? AppColors.green
+                          : Theme.of(context).colorScheme.surface,
                       borderRadius: BorderRadius.circular(999),
                     ),
                     child: Text(
                       '$count',
                       style: TextStyle(
-                        color: selected ? Colors.white : AppColors.green,
+                        color: selected
+                            ? Colors.white
+                            : Theme.of(context).colorScheme.primary,
                         fontSize: 11,
                         fontWeight: FontWeight.w900,
                       ),
@@ -419,8 +471,8 @@ class _InventoryRow extends StatelessWidget {
       margin: const EdgeInsets.only(bottom: 6),
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
       decoration: BoxDecoration(
-        color: Colors.white,
-        border: Border.all(color: AppColors.line),
+        color: Theme.of(context).colorScheme.surface,
+        border: Border.all(color: Theme.of(context).dividerColor),
         borderRadius: BorderRadius.circular(8),
       ),
       child: Row(
@@ -435,7 +487,10 @@ class _InventoryRow extends StatelessWidget {
                 ),
                 Text(
                   '${item.unit} | ${item.supplier}',
-                  style: const TextStyle(color: AppColors.muted, fontSize: 12),
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    fontSize: 12,
+                  ),
                 ),
               ],
             ),
@@ -443,8 +498,10 @@ class _InventoryRow extends StatelessWidget {
           IconButton(
             onPressed: onMinus,
             icon: Icon(
-              Icons.remove_circle_outline,
-              color: qty == 0 ? AppColors.line : AppColors.green,
+              LucideIcons.minusCircle,
+              color: qty == 0
+                  ? Theme.of(context).dividerColor
+                  : Theme.of(context).colorScheme.primary,
             ),
           ),
           SizedBox(
@@ -458,7 +515,10 @@ class _InventoryRow extends StatelessWidget {
           ),
           IconButton(
             onPressed: onAdd,
-            icon: const Icon(Icons.add_circle, color: AppColors.green),
+            icon: Icon(
+              LucideIcons.plusCircle,
+              color: Theme.of(context).colorScheme.primary,
+            ),
           ),
         ],
       ),
@@ -483,8 +543,8 @@ class _CartRow extends StatelessWidget {
       margin: const EdgeInsets.only(bottom: 6),
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
       decoration: BoxDecoration(
-        color: Colors.white,
-        border: Border.all(color: AppColors.line),
+        color: Theme.of(context).colorScheme.surface,
+        border: Border.all(color: Theme.of(context).dividerColor),
         borderRadius: BorderRadius.circular(8),
       ),
       child: Row(
@@ -499,14 +559,17 @@ class _CartRow extends StatelessWidget {
                 ),
                 Text(
                   '${line.item.category} | ${line.item.unit}',
-                  style: const TextStyle(color: AppColors.muted, fontSize: 12),
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    fontSize: 12,
+                  ),
                 ),
               ],
             ),
           ),
           IconButton(
             onPressed: onMinus,
-            icon: const Icon(Icons.remove_circle_outline),
+            icon: const Icon(LucideIcons.minusCircle),
           ),
           SizedBox(
             width: 34,
@@ -519,7 +582,10 @@ class _CartRow extends StatelessWidget {
           ),
           IconButton(
             onPressed: onPlus,
-            icon: const Icon(Icons.add_circle, color: AppColors.green),
+            icon: Icon(
+              LucideIcons.plusCircle,
+              color: Theme.of(context).colorScheme.primary,
+            ),
           ),
         ],
       ),

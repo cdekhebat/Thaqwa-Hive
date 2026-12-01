@@ -19,7 +19,7 @@
   <meta charset="UTF-8">
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
   <meta name="description" content="Thaqwa Hive branch ordering, purchasing, delivery, and daily transaction operations.">
-  <meta name="theme-color" content="#196B49">
+  <meta name="theme-color" content="#633B2B">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=overlays-content">
 
   <style>
@@ -30,13 +30,34 @@
       margin: 0;
       overflow: hidden;
       overscroll-behavior: none;
-      background: #F7F8F5;
+      background: #F7F4EF;
     }
 
     flutter-view {
       width: 100%;
       height: 100%;
-      background: #F7F8F5;
+      background: #F7F4EF;
+    }
+
+    #startup {
+      position: fixed;
+      inset: 0;
+      z-index: 1000;
+      pointer-events: none;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 20px;
+      background: #fff;
+      color: #633B2B;
+      font: 500 14px system-ui, sans-serif;
+    }
+
+    #startup img {
+      width: min(320px, 85vw);
+      height: 110px;
+      object-fit: cover;
     }
   </style>
 
@@ -47,13 +68,20 @@
   <link rel="apple-touch-icon" href="icons/Icon-192.png">
 
   <!-- Favicon -->
-  <link rel="icon" type="image/png" href="favicon.png"/>
+  <link rel="icon" type="image/png" sizes="48x48" href="thaqwa-favicon.png"/>
 
   <title>Thaqwa Hive</title>
   <link rel="manifest" href="manifest.json">
 </head>
 <body>
+  <div id="startup" role="status" aria-label="Starting Thaqwa Hive">
+    <img src="brand-logo.png" alt="Thaqwa Malaysia">
+    <span>Starting app...</span>
+  </div>
   <script>
+    window.addEventListener('flutter-first-frame', function () {
+      document.getElementById('startup')?.remove();
+    });
     const viewportMeta = document.querySelector('meta[name="viewport"]');
     const keepKeyboardOverlayStable = function () {
       if (!viewportMeta.content.includes('interactive-widget')) {
@@ -74,6 +102,6 @@
       });
     }
   </script>
-  <script src="flutter_bootstrap.js" async></script>
+  <script src="flutter_bootstrap.js?release=amber-adjustment-20261201" async></script>
 </body>
 </html>

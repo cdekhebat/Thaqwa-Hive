@@ -5,9 +5,11 @@ import 'package:flutter/material.dart';
 
 import 'core/app_theme.dart';
 import 'core/responsive.dart';
+import 'core/page_restore_observer.dart';
 import 'firebase_options.dart';
 import 'screens/home/auth_gate.dart';
 import 'services/notification_service.dart';
+import 'widgets/thaqwa_logo.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -22,13 +24,19 @@ class ThaqwaHiveApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      debugShowCheckedModeBanner: false,
-      title: 'Thaqwa Hive',
-      theme: AppTheme.light(),
-      builder: (context, child) =>
-          AppViewport(child: child ?? const SizedBox.shrink()),
-      home: const FirebaseStartupGate(),
+    return ValueListenableBuilder<bool>(
+      valueListenable: darkMode,
+      builder: (context, dark, _) => MaterialApp(
+        debugShowCheckedModeBanner: false,
+        title: 'Thaqwa Hive',
+        theme: AppTheme.light(),
+        darkTheme: AppTheme.dark(),
+        themeMode: dark ? ThemeMode.dark : ThemeMode.light,
+        navigatorObservers: [pageRestoreObserver],
+        builder: (context, child) =>
+            AppViewport(child: child ?? const SizedBox.shrink()),
+        home: const FirebaseStartupGate(),
+      ),
     );
   }
 }
@@ -114,6 +122,8 @@ class StartupStatus extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
+              const SizedBox(width: 320, child: ThaqwaLogo()),
+              const SizedBox(height: 24),
               const CircularProgressIndicator(),
               const SizedBox(height: 18),
               Text(
