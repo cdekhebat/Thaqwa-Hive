@@ -16,6 +16,9 @@ class OrderDetailScreen extends StatelessWidget {
   final OrderService orderService;
 
   @override
-  Widget build(BuildContext context) =>
-      OrderWorkspaceScreen(user: user, orderId: order.id);
+  Widget build(BuildContext context) => OrderWorkspaceScreen(
+    user: user,
+    orderId: order.id,
+    database: orderService.database,
+  );
 }

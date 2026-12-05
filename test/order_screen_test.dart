@@ -33,6 +33,54 @@ class RetryCatalog extends ItemService {
 }
 
 void main() {
+  testWidgets('quantities can be typed in inventory and cart', (tester) async {
+    final db = FakeFirebaseFirestore();
+    await db.collection('branches').doc('b1').set({
+      'name': 'Test',
+      'active': true,
+    });
+    await db.collection('items').doc('carrot').set({
+      'name': 'Carrot',
+      'category': 'Vegetables',
+      'unit_type': 'kg',
+      'supplier': 'Pasar',
+      'active': true,
+    });
+    const user = AppUser(
+      uid: 'sv',
+      email: 'sv@example.test',
+      role: 'SV',
+      name: 'Supervisor',
+      branchId: 'b1',
+      driverCode: '',
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SupervisorOrderScreen(
+          user: user,
+          itemService: ItemService(db),
+          orderService: OrderService(db),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final quantity = find.byKey(const Key('order-quantity-Carrot'));
+    await tester.enterText(quantity, '2.5');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Cart 1').first);
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(quantity).controller!.text, '2.5');
+    await tester.enterText(quantity, '4.25');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(LucideIcons.minusCircle).first);
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(quantity).controller!.text, '3.25');
+    await tester.enterText(quantity, '0');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(find.text('No items added yet.'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
   testWidgets('inventory and cart use dark surfaces', (tester) async {
     final db = FakeFirebaseFirestore();
     await db.collection('branches').doc('b1').set({

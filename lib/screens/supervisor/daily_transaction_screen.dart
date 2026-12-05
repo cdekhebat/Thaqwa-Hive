@@ -24,7 +24,8 @@ class DailyTransactionScreen extends StatefulWidget {
   State<DailyTransactionScreen> createState() => _DailyTransactionScreenState();
 }
 
-class _DailyTransactionScreenState extends State<DailyTransactionScreen> {
+class _DailyTransactionScreenState extends State<DailyTransactionScreen>
+    with SingleTickerProviderStateMixin {
   final date = TextEditingController();
   final dailyNotes = TextEditingController();
   final denominations = <int, TextEditingController>{
@@ -37,16 +38,24 @@ class _DailyTransactionScreenState extends State<DailyTransactionScreen> {
   };
   late final Map<String, _ShiftFields> shifts;
   bool saving = false;
+  bool loading = true;
+  String? loadError;
+  int stage = 0;
+  bool submitted = false;
+  late final TabController tabs;
 
   @override
   void initState() {
     super.initState();
     date.text = DateTime.now().toIso8601String().substring(0, 10);
     shifts = {for (final name in _shiftNames) name: _ShiftFields()};
+    tabs = TabController(length: 4, vsync: this);
+    _loadDraft();
   }
 
   @override
   void dispose() {
+    tabs.dispose();
     date.dispose();
     dailyNotes.dispose();
     for (final controller in denominations.values) {
@@ -68,97 +77,139 @@ class _DailyTransactionScreenState extends State<DailyTransactionScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return DefaultTabController(
-      length: 4,
-      child: Scaffold(
-        appBar: AppBar(
-          leading: IconButton(
-            tooltip: 'Back',
-            icon: const Icon(LucideIcons.arrowLeft),
-            onPressed: () => Navigator.of(context).maybePop(),
-          ),
-          title: const Text('Daily Report'),
-          bottom: const TabBar(
-            isScrollable: true,
-            tabAlignment: TabAlignment.start,
-            tabs: [
-              Tab(text: 'Morning'),
-              Tab(text: 'Afternoon'),
-              Tab(text: 'Night'),
-              Tab(text: 'Total'),
-            ],
-          ),
+    return Scaffold(
+      appBar: AppBar(
+        leading: IconButton(
+          tooltip: 'Back',
+          icon: const Icon(LucideIcons.arrowLeft),
+          onPressed: () => Navigator.of(context).maybePop(),
         ),
-        body: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-              child: TextField(
-                key: const Key('daily-date-field'),
-                controller: date,
-                keyboardType: TextInputType.datetime,
-                decoration: const InputDecoration(
-                  labelText: 'Report date',
-                  prefixIcon: Icon(LucideIcons.calendarDays),
-                ),
-              ),
-            ),
-            Expanded(
-              child: TabBarView(
-                children: [
-                  for (final name in _shiftNames) _shiftPage(name),
-                  _totalPage(),
-                ],
-              ),
-            ),
+        title: const Text('Daily Report'),
+        bottom: TabBar(
+          controller: tabs,
+          isScrollable: true,
+          tabAlignment: TabAlignment.start,
+          tabs: const [
+            Tab(text: 'Morning'),
+            Tab(text: 'Afternoon'),
+            Tab(text: 'Night'),
+            Tab(text: 'Total'),
           ],
         ),
-        bottomNavigationBar: SafeArea(
-          minimum: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-          child: ElevatedButton.icon(
-            onPressed: saving ? null : _save,
-            icon: const Icon(LucideIcons.checkCircle),
-            label: Text(saving ? 'Saving...' : 'Submit Daily Report'),
+      ),
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+            child: TextField(
+              key: const Key('daily-date-field'),
+              controller: date,
+              readOnly: true,
+              onTap: saving || loading ? null : _chooseDate,
+              decoration: const InputDecoration(
+                labelText: 'Report date',
+                prefixIcon: Icon(LucideIcons.calendarDays),
+              ),
+            ),
           ),
-        ),
+          Expanded(
+            child: loading
+                ? const Center(child: CircularProgressIndicator())
+                : loadError != null
+                ? Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text('Could not load the report: $loadError'),
+                        TextButton(
+                          onPressed: _loadDraft,
+                          child: const Text('Retry'),
+                        ),
+                      ],
+                    ),
+                  )
+                : TabBarView(
+                    controller: tabs,
+                    physics: const NeverScrollableScrollPhysics(),
+                    children: [
+                      for (final name in _shiftNames) _shiftPage(name),
+                      _totalPage(),
+                    ],
+                  ),
+          ),
+        ],
       ),
     );
   }
 
   Widget _shiftPage(String name) {
     final fields = shifts[name]!;
+    final index = _shiftNames.indexOf(name);
+    if (index > stage)
+      return _lockedPage('Confirm ${_shiftNames[stage]} first.');
+    final confirmed = index < stage;
     return ListView(
       key: PageStorageKey(name),
       padding: const EdgeInsets.all(16),
       children: [
         _shiftHeader(name, fields),
         const SizedBox(height: 12),
-        _section('Sales and cash', [
-          _moneyField(fields.purchase, 'Purchase'),
-          _moneyField(fields.cashInHand, 'Cash in hand'),
-          _moneyField(fields.salesInclusiveTax, 'Sales inclusive tax'),
-          _moneyField(fields.salesExclusiveTax, 'Sales exclusive tax'),
-          _moneyField(fields.serviceTax, 'Service tax'),
-          _moneyField(fields.cigarettesSold, 'Cigarette sales'),
-        ]),
-        const SizedBox(height: 12),
-        _section('Expenses', [
-          for (final expense in fields.expenses) _expenseRow(fields, expense),
-          TextButton.icon(
-            onPressed: saving
-                ? null
-                : () => setState(() => fields.expenses.add(_ExpenseFields())),
-            icon: const Icon(LucideIcons.plus),
-            label: const Text('Add expense'),
+        if (confirmed) ...[
+          const ListTile(
+            leading: Icon(LucideIcons.checkCircle),
+            title: Text('Shift confirmed'),
+            subtitle: Text('This shift is saved and read-only.'),
           ),
-        ]),
-        const SizedBox(height: 12),
-        TextField(
-          controller: fields.notes,
-          minLines: 2,
-          maxLines: 4,
-          decoration: InputDecoration(labelText: '$name shift notes'),
+          const SizedBox(height: 8),
+        ],
+        ExcludeFocus(
+          excluding: confirmed || submitted || saving,
+          child: AbsorbPointer(
+            absorbing: confirmed || submitted || saving,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _section('Sales and cash', [
+                  _moneyField(fields.purchase, 'Purchase'),
+                  _moneyField(fields.cashInHand, 'Cash in hand'),
+                  _moneyField(fields.salesInclusiveTax, 'Sales inclusive tax'),
+                  _moneyField(fields.salesExclusiveTax, 'Sales exclusive tax'),
+                  _moneyField(fields.serviceTax, 'Service tax'),
+                  _moneyField(fields.cigarettesSold, 'Cigarette sales'),
+                ]),
+                const SizedBox(height: 12),
+                _section('Expenses', [
+                  for (final expense in fields.expenses)
+                    _expenseRow(fields, expense),
+                  TextButton.icon(
+                    onPressed: saving
+                        ? null
+                        : () => setState(
+                            () => fields.expenses.add(_ExpenseFields()),
+                          ),
+                    icon: const Icon(LucideIcons.plus),
+                    label: const Text('Add expense'),
+                  ),
+                ]),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: fields.notes,
+                  minLines: 2,
+                  maxLines: 4,
+                  decoration: InputDecoration(labelText: '$name shift notes'),
+                ),
+              ],
+            ),
+          ),
         ),
+        if (!confirmed && !submitted) ...[
+          const SizedBox(height: 20),
+          ElevatedButton.icon(
+            onPressed: saving ? null : () => _confirmShift(index),
+            icon: const Icon(LucideIcons.checkCircle),
+            label: Text(saving ? 'Saving...' : 'Confirm $name Shift'),
+          ),
+        ],
       ],
     );
   }
@@ -207,6 +258,8 @@ class _DailyTransactionScreenState extends State<DailyTransactionScreen> {
   }
 
   Widget _totalPage() {
+    if (stage < 3)
+      return _lockedPage('Confirm all three shifts to review the daily total.');
     final sales = _total((fields) => _num(fields.salesInclusiveTax));
     final purchases = _total((fields) => _num(fields.purchase));
     final expenses = _total((fields) => fields.expenseTotal);
@@ -268,8 +321,156 @@ class _DailyTransactionScreenState extends State<DailyTransactionScreen> {
           maxLines: 4,
           decoration: const InputDecoration(labelText: 'Daily notes'),
         ),
+        const SizedBox(height: 20),
+        if (submitted)
+          const ListTile(
+            leading: Icon(LucideIcons.checkCircle),
+            title: Text('Daily report submitted'),
+          )
+        else
+          ElevatedButton.icon(
+            onPressed: saving ? null : _save,
+            icon: const Icon(LucideIcons.checkCircle),
+            label: Text(saving ? 'Saving...' : 'Submit Daily Report'),
+          ),
       ],
     );
+  }
+
+  Widget _lockedPage(String message) => Center(
+    child: Padding(
+      padding: const EdgeInsets.all(24),
+      child: Text(message, textAlign: TextAlign.center),
+    ),
+  );
+
+  Future<void> _loadDraft() async {
+    setState(() {
+      loading = true;
+      loadError = null;
+    });
+    try {
+      final data = await widget.service.loadDraft(widget.user, date.text);
+      if (!mounted) return;
+      final saved = Map<String, dynamic>.from(data?['shifts'] ?? {});
+      for (final name in _shiftNames) {
+        shifts[name]!.load(Map<String, dynamic>.from(saved[name] ?? {}));
+      }
+      setState(() {
+        stage = (data?['stage'] as num?)?.toInt() ?? 0;
+        submitted = data?['status'] == 'submitted';
+        loading = false;
+      });
+      tabs.index = stage.clamp(0, 3);
+    } catch (error) {
+      if (mounted)
+        setState(() {
+          loadError = '$error';
+          loading = false;
+        });
+    }
+  }
+
+  Future<void> _chooseDate() async {
+    final chosen = await showDatePicker(
+      context: context,
+      initialDate: DateTime.tryParse(date.text) ?? DateTime.now(),
+      firstDate: DateTime(2020),
+      lastDate: DateTime(2100),
+    );
+    if (chosen == null || !mounted) return;
+    final next = chosen.toIso8601String().substring(0, 10);
+    if (next == date.text) return;
+    final proceed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Change report date?'),
+        content: const Text(
+          'Unconfirmed entries on this date will be discarded. Confirmed shifts remain saved.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Change date'),
+          ),
+        ],
+      ),
+    );
+    if (proceed != true || !mounted) return;
+    date.text = next;
+    dailyNotes.clear();
+    for (final controller in denominations.values) {
+      controller.clear();
+    }
+    await _loadDraft();
+  }
+
+  Future<void> _confirmShift(int index) async {
+    final fields = shifts[_shiftNames[index]]!;
+    final invalid = fields.numericControllers.any(
+      (c) =>
+          c.text.trim().isNotEmpty &&
+          (double.tryParse(c.text) == null ||
+              !double.parse(c.text).isFinite ||
+              double.parse(c.text) < 0),
+    );
+    final incomplete = fields.expenses.any(
+      (e) => e.description.text.trim().isEmpty || e.amount.text.trim().isEmpty,
+    );
+    if (invalid || incomplete) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Enter non-negative amounts and complete every expense row.',
+          ),
+        ),
+      );
+      return;
+    }
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Confirm ${_shiftNames[index]} shift?'),
+        content: const Text(
+          'The shift will be saved and cannot be edited after confirmation.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Confirm'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    FocusScope.of(context).unfocus();
+    setState(() => saving = true);
+    try {
+      await widget.service.confirmShift(
+        widget.user,
+        date.text,
+        index,
+        fields.toMap(),
+      );
+      if (!mounted) return;
+      setState(() => stage = index + 1);
+      tabs.animateTo(stage);
+    } catch (error) {
+      if (mounted)
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not confirm shift: $error')),
+        );
+    } finally {
+      if (mounted) setState(() => saving = false);
+    }
   }
 
   Widget _totalRow(String label, double value) {
@@ -457,6 +658,29 @@ class _ShiftFields {
   final cigarettesSold = TextEditingController();
   final notes = TextEditingController();
   final expenses = <_ExpenseFields>[];
+
+  void load(Map<String, dynamic> data) {
+    void put(TextEditingController c, String key) =>
+        c.text = data[key]?.toString() ?? '';
+    put(purchase, 'purchase');
+    put(cashInHand, 'cash_in_hand');
+    put(salesInclusiveTax, 'sales_inclusive_tax');
+    put(salesExclusiveTax, 'sales_exclusive_tax');
+    put(serviceTax, 'service_tax');
+    put(cigarettesSold, 'cigarettes_sold');
+    put(notes, 'notes');
+    for (final expense in expenses) {
+      expense.dispose();
+    }
+    expenses.clear();
+    for (final value in (data['expenses'] as List? ?? [])) {
+      final entry = Map<String, dynamic>.from(value as Map);
+      final expense = _ExpenseFields();
+      expense.description.text = '${entry['description'] ?? ''}';
+      expense.amount.text = '${entry['amount'] ?? ''}';
+      expenses.add(expense);
+    }
+  }
 
   List<TextEditingController> get numericControllers => [
     purchase,

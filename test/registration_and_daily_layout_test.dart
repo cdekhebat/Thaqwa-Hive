@@ -52,12 +52,77 @@ void main() {
     expect(find.text('Total'), findsOneWidget);
     expect(find.byKey(const Key('daily-date-field')), findsOneWidget);
     expect(find.byKey(const Key('daily-summary-card')), findsOneWidget);
-    expect(find.text('Submit Daily Report'), findsOneWidget);
     await tester.drag(find.byType(TabBar), const Offset(-300, 0));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Total'));
     await tester.pumpAndSettle();
+    expect(
+      find.text('Confirm all three shifts to review the daily total.'),
+      findsOneWidget,
+    );
+    await tester.drag(find.byType(TabBar), const Offset(300, 0));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Morning'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('Confirm Morning Shift'),
+      400,
+      scrollable: find
+          .descendant(
+            of: find.byKey(const PageStorageKey('Morning')),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+    await tester.tap(find.text('Confirm Morning Shift'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Confirm').last);
+    await tester.pumpAndSettle();
+    expect(
+      (await db.collection('daily_transaction_drafts').get()).docs.single
+          .data()['stage'],
+      1,
+    );
+    await tester.scrollUntilVisible(
+      find.text('Confirm Afternoon Shift'),
+      400,
+      scrollable: find
+          .descendant(
+            of: find.byKey(const PageStorageKey('Afternoon')),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+    await tester.tap(find.text('Confirm Afternoon Shift'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Confirm').last);
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('Confirm Night Shift'),
+      400,
+      scrollable: find
+          .descendant(
+            of: find.byKey(const PageStorageKey('Night')),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+    await tester.tap(find.text('Confirm Night Shift'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Confirm').last);
+    await tester.pumpAndSettle();
     expect(find.text('Closing cash denomination'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Submit Daily Report'),
+      400,
+      scrollable: find
+          .descendant(
+            of: find.byKey(const PageStorageKey('Total')),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+    expect(find.text('Submit Daily Report'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

@@ -266,6 +266,17 @@ test('driver can confirm one shop of a mixed order and finish the other later',a
   await assertSucceeds(second.commit());
 });
 test('daily report is one document containing all shifts',async()=>{
-  await assertSucceeds(setDoc(doc(client('sv'),'daily_transactions','b1_2026-09-21'),{branch_id:'b1',supervisor_id:'sv',date:'2026-09-21',total_sales:100,shifts:{Morning:{total_sales:40},Afternoon:{total_sales:35},Night:{total_sales:25}},filled_at:serverTimestamp()}));
+  const db=client('sv'), draft=doc(db,'daily_transaction_drafts','b1_2026-09-21'), report=doc(db,'daily_transactions','b1_2026-09-21');
+  const morning={total_sales:40}, afternoon={total_sales:35}, night={total_sales:25};
+  const base={branch_id:'b1',date:'2026-09-21',status:'open',updated_by:'sv',updated_at:serverTimestamp()};
+  await assertFails(setDoc(report,{branch_id:'b1',supervisor_id:'sv',date:'2026-09-21',total_sales:100,shifts:{Morning:morning,Afternoon:afternoon,Night:night},filled_at:serverTimestamp()}));
+  await assertSucceeds(setDoc(draft,{...base,stage:1,shifts:{Morning:morning}}));
+  await assertFails(setDoc(draft,{...base,stage:2,shifts:{Morning:{total_sales:99},Afternoon:afternoon}}));
+  await assertSucceeds(setDoc(draft,{...base,stage:2,shifts:{Morning:morning,Afternoon:afternoon}}));
+  await assertSucceeds(setDoc(draft,{...base,stage:3,shifts:{Morning:morning,Afternoon:afternoon,Night:night}}));
+  const batch=writeBatch(db);
+  batch.set(report,{branch_id:'b1',supervisor_id:'sv',date:'2026-09-21',total_sales:100,shifts:{Morning:morning,Afternoon:afternoon,Night:night},filled_at:serverTimestamp()});
+  batch.update(draft,{status:'submitted',updated_by:'sv',updated_at:serverTimestamp()});
+  await assertSucceeds(batch.commit());
   await assertFails(setDoc(doc(client('sv'),'daily_transactions','b1_2026-09-21_Morning'),{branch_id:'b1',supervisor_id:'sv',date:'2026-09-21',total_sales:40,shifts:{Morning:{},Afternoon:{},Night:{}},filled_at:serverTimestamp()}));
 });

@@ -2,9 +2,11 @@ import 'package:lucide_icons/lucide_icons.dart';
 import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../../core/page_restore_observer.dart';
 
 import '../../core/app_theme.dart';
+import '../../core/responsive.dart';
 import '../../models/app_user.dart';
 import '../../models/cart_line.dart';
 import '../../models/item.dart';
@@ -36,6 +38,9 @@ class _SupervisorOrderScreenState extends State<SupervisorOrderScreen> {
   StreamSubscription<List<Item>>? catalog;
   bool loading = true;
   String? catalogError;
+  List<Item>? _cachedItems;
+  String? _cachedFilter;
+  List<Item> _cachedMatches = [];
 
   @override
   void initState() {
@@ -93,7 +98,13 @@ class _SupervisorOrderScreenState extends State<SupervisorOrderScreen> {
 
   List<Item> get filteredItems {
     final query = search.text.trim().toLowerCase();
-    return items.where((item) {
+    final key = '$activeSupplier\u0000$query';
+    if (identical(_cachedItems, items) && _cachedFilter == key) {
+      return _cachedMatches;
+    }
+    _cachedItems = items;
+    _cachedFilter = key;
+    _cachedMatches = items.where((item) {
       final matchesSupplier = item.supplier == activeSupplier;
       final matchesSearch =
           query.isEmpty ||
@@ -101,6 +112,7 @@ class _SupervisorOrderScreenState extends State<SupervisorOrderScreen> {
           item.category.toLowerCase().contains(query);
       return matchesSupplier && matchesSearch;
     }).toList();
+    return _cachedMatches;
   }
 
   @override
@@ -114,94 +126,98 @@ class _SupervisorOrderScreenState extends State<SupervisorOrderScreen> {
         title: const Text('Create Branch Order'),
       ),
       body: SafeArea(
-        child: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.all(12),
-              child: Column(
-                children: [
-                  _supplierTabs(),
-                  const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: ElevatedButton.icon(
-                          icon: const Icon(LucideIcons.package),
-                          label: const Text('Inventory'),
-                          onPressed: () => setState(() => showCart = false),
+        child: ResponsiveContent(
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  children: [
+                    _supplierTabs(),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: ElevatedButton.icon(
+                            icon: const Icon(LucideIcons.package),
+                            label: const Text('Inventory'),
+                            onPressed: () => setState(() => showCart = false),
+                          ),
                         ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            icon: const Icon(LucideIcons.shoppingCart),
+                            label: Text('Cart ${cart.length}'),
+                            onPressed: () => setState(() => showCart = true),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: search,
+                      onChanged: (_) => setState(() {}),
+                      decoration: const InputDecoration(
+                        hintText: 'Search item or category',
+                        prefixIcon: Icon(LucideIcons.search),
                       ),
-                      const SizedBox(width: 8),
-                      Expanded(
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: GestureDetector(
+                  onHorizontalDragEnd: (details) {
+                    if ((details.primaryVelocity ?? 0).abs() > 150) {
+                      setState(() => showCart = !showCart);
+                    }
+                  },
+                  child: showCart ? _cartList() : _inventoryList(),
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.surface,
+                  border: Border(
+                    top: BorderSide(color: Theme.of(context).dividerColor),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        showCart
+                            ? '${cart.length} item types selected'
+                            : 'Open cart to review and submit',
+                        style: const TextStyle(fontWeight: FontWeight.w800),
+                      ),
+                    ),
+                    if (showCart)
+                      SizedBox(
+                        width: 150,
+                        child: ElevatedButton(
+                          onPressed: cart.isEmpty || submitting
+                              ? null
+                              : _submit,
+                          child: Text(submitting ? 'Sending...' : 'Submit'),
+                        ),
+                      )
+                    else
+                      SizedBox(
+                        width: 150,
                         child: OutlinedButton.icon(
                           icon: const Icon(LucideIcons.shoppingCart),
                           label: Text('Cart ${cart.length}'),
                           onPressed: () => setState(() => showCart = true),
                         ),
                       ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: search,
-                    onChanged: (_) => setState(() {}),
-                    decoration: const InputDecoration(
-                      hintText: 'Search item or category',
-                      prefixIcon: Icon(LucideIcons.search),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            Expanded(
-              child: GestureDetector(
-                onHorizontalDragEnd: (details) {
-                  if ((details.primaryVelocity ?? 0).abs() > 150) {
-                    setState(() => showCart = !showCart);
-                  }
-                },
-                child: showCart ? _cartList() : _inventoryList(),
-              ),
-            ),
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: Theme.of(context).colorScheme.surface,
-                border: Border(
-                  top: BorderSide(color: Theme.of(context).dividerColor),
+                  ],
                 ),
               ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      showCart
-                          ? '${cart.length} item types selected'
-                          : 'Open cart to review and submit',
-                      style: const TextStyle(fontWeight: FontWeight.w800),
-                    ),
-                  ),
-                  if (showCart)
-                    SizedBox(
-                      width: 150,
-                      child: ElevatedButton(
-                        onPressed: cart.isEmpty || submitting ? null : _submit,
-                        child: Text(submitting ? 'Sending...' : 'Submit'),
-                      ),
-                    )
-                  else
-                    SizedBox(
-                      width: 150,
-                      child: OutlinedButton.icon(
-                        icon: const Icon(LucideIcons.shoppingCart),
-                        label: Text('Cart ${cart.length}'),
-                        onPressed: () => setState(() => showCart = true),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -270,14 +286,16 @@ class _SupervisorOrderScreenState extends State<SupervisorOrderScreen> {
                 ),
               ),
             _InventoryRow(
+              key: ValueKey('inventory-${item.id}'),
               item: item,
               qty: qty,
+              onQuantityChanged: (value) => _setQuantity(item, value),
               onMinus: qty == 0
                   ? null
                   : () => setState(() {
                       final line = cart[item.id];
                       if (line == null) return;
-                      line.qty -= 1;
+                      line.qty = (line.qty - 1).clamp(0, double.infinity);
                       if (line.qty <= 0) cart.remove(item.id);
                     }),
               onAdd: () => setState(() {
@@ -327,15 +345,31 @@ class _SupervisorOrderScreenState extends State<SupervisorOrderScreen> {
       itemBuilder: (context, index) {
         final line = lines[index];
         return _CartRow(
+          key: ValueKey('cart-${line.item.id}'),
           line: line,
+          onQuantityChanged: (value) => _setQuantity(line.item, value),
           onMinus: () => setState(() {
-            line.qty -= 1;
+            line.qty = (line.qty - 1).clamp(0, double.infinity);
             if (line.qty <= 0) cart.remove(line.item.id);
           }),
           onPlus: () => setState(() => line.qty += 1),
         );
       },
     );
+  }
+
+  void _setQuantity(Item item, double quantity) {
+    setState(() {
+      if (quantity == 0) {
+        cart.remove(item.id);
+      } else {
+        cart.update(
+          item.id,
+          (line) => line..qty = quantity,
+          ifAbsent: () => CartLine(item: item, qty: quantity),
+        );
+      }
+    });
   }
 
   Future<void> _submit() async {
@@ -454,16 +488,19 @@ class _BookmarkTab extends StatelessWidget {
 
 class _InventoryRow extends StatelessWidget {
   const _InventoryRow({
+    super.key,
     required this.item,
     required this.qty,
     required this.onMinus,
     required this.onAdd,
+    required this.onQuantityChanged,
   });
 
   final Item item;
-  final int qty;
+  final double qty;
   final VoidCallback? onMinus;
   final VoidCallback onAdd;
+  final ValueChanged<double> onQuantityChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -504,14 +541,10 @@ class _InventoryRow extends StatelessWidget {
                   : Theme.of(context).colorScheme.primary,
             ),
           ),
-          SizedBox(
-            width: 34,
-            child: Center(
-              child: Text(
-                '$qty',
-                style: const TextStyle(fontWeight: FontWeight.w900),
-              ),
-            ),
+          _QuantityInput(
+            value: qty,
+            itemName: item.name,
+            onChanged: onQuantityChanged,
           ),
           IconButton(
             onPressed: onAdd,
@@ -528,14 +561,17 @@ class _InventoryRow extends StatelessWidget {
 
 class _CartRow extends StatelessWidget {
   const _CartRow({
+    super.key,
     required this.line,
     required this.onMinus,
     required this.onPlus,
+    required this.onQuantityChanged,
   });
 
   final CartLine line;
   final VoidCallback onMinus;
   final VoidCallback onPlus;
+  final ValueChanged<double> onQuantityChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -571,14 +607,10 @@ class _CartRow extends StatelessWidget {
             onPressed: onMinus,
             icon: const Icon(LucideIcons.minusCircle),
           ),
-          SizedBox(
-            width: 34,
-            child: Center(
-              child: Text(
-                '${line.qty}',
-                style: const TextStyle(fontWeight: FontWeight.w900),
-              ),
-            ),
+          _QuantityInput(
+            value: line.qty,
+            itemName: line.item.name,
+            onChanged: onQuantityChanged,
           ),
           IconButton(
             onPressed: onPlus,
@@ -591,4 +623,91 @@ class _CartRow extends StatelessWidget {
       ),
     );
   }
+}
+
+class _QuantityInput extends StatefulWidget {
+  const _QuantityInput({
+    required this.value,
+    required this.itemName,
+    required this.onChanged,
+  });
+  final double value;
+  final String itemName;
+  final ValueChanged<double> onChanged;
+
+  @override
+  State<_QuantityInput> createState() => _QuantityInputState();
+}
+
+class _QuantityInputState extends State<_QuantityInput> {
+  late final TextEditingController controller;
+  final focus = FocusNode();
+
+  String display(double value) => value == value.roundToDouble()
+      ? value.toStringAsFixed(0)
+      : value.toString();
+
+  @override
+  void initState() {
+    super.initState();
+    controller = TextEditingController(text: display(widget.value));
+    focus.addListener(_focusChanged);
+  }
+
+  void _focusChanged() {
+    if (focus.hasFocus) return;
+    final value = double.tryParse(controller.text);
+    if (value != null && value.isFinite && value >= 0) {
+      if (value != widget.value) widget.onChanged(value);
+      controller.text = display(value);
+    } else {
+      controller.text = display(widget.value);
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _QuantityInput oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.value != widget.value && !focus.hasFocus) {
+      controller.text = display(widget.value);
+    }
+  }
+
+  @override
+  void dispose() {
+    focus.removeListener(_focusChanged);
+    focus.dispose();
+    controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    width: 66,
+    child: TextField(
+      key: Key('order-quantity-${widget.itemName}'),
+      controller: controller,
+      focusNode: focus,
+      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+      inputFormatters: [
+        FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d*')),
+      ],
+      textAlign: TextAlign.center,
+      style: const TextStyle(fontWeight: FontWeight.w800),
+      decoration: InputDecoration(
+        isDense: true,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+        labelText: 'Qty',
+        semanticCounterText: widget.itemName,
+      ),
+      onChanged: (text) {
+        final value = double.tryParse(text);
+        if (value != null && value.isFinite && value > 0) {
+          widget.onChanged(value);
+        }
+      },
+      onTapOutside: (_) => focus.unfocus(),
+      onSubmitted: (_) => focus.unfocus(),
+    ),
+  );
 }

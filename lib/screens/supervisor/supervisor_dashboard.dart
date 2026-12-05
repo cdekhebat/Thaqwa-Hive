@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../core/page_restore_observer.dart';
 
 import '../../models/app_user.dart';
+import '../../models/branch_order.dart';
 import '../../services/auth_service.dart';
 import '../../services/daily_transaction_service.dart';
 import '../../services/item_service.dart';
@@ -42,10 +43,14 @@ class _SupervisorDashboardState extends State<SupervisorDashboard> {
   final dismissedVerifiedOrders = <String>{};
   StreamSubscription<String>? branchSubscription;
   String? branchLabel;
+  late final Stream<List<BranchOrder>> verifiedOrders;
 
   @override
   void initState() {
     super.initState();
+    verifiedOrders = widget.orderService.verifiedBranchOrders(
+      widget.user.branchId,
+    );
     branchSubscription = widget.itemService
         .branchLabel(widget.user.branchId)
         .listen((label) {
@@ -74,7 +79,7 @@ class _SupervisorDashboardState extends State<SupervisorDashboard> {
         padding: const EdgeInsets.all(16),
         children: [
           StreamBuilder(
-            stream: widget.orderService.branchOrders(widget.user.branchId),
+            stream: verifiedOrders,
             builder: (context, snapshot) {
               final verified =
                   snapshot.data
@@ -136,6 +141,8 @@ class _SupervisorDashboardState extends State<SupervisorDashboard> {
               );
             },
           ),
+          Text('Orders', style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 10),
           ElevatedButton.icon(
             icon: const Icon(LucideIcons.shoppingCart),
             label: const Text('Create Branch Order'),
@@ -168,7 +175,12 @@ class _SupervisorDashboardState extends State<SupervisorDashboard> {
               );
             },
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 24),
+          Text(
+            'Daily transactions',
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          const SizedBox(height: 10),
           OutlinedButton.icon(
             icon: const Icon(LucideIcons.banknote),
             label: const Text('Daily Sales Form'),

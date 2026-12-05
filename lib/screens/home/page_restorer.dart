@@ -221,7 +221,7 @@ class _RestoredSubmission extends StatelessWidget {
             unit: '${data['unit_type'] ?? ''}',
             supplier: '${data['supplier'] ?? ''}',
           ),
-          qty: (data['requested_qty'] as num? ?? 0).toInt(),
+          qty: (data['requested_qty'] as num? ?? 0).toDouble(),
         );
       }).toList();
       if (lines.isEmpty) {

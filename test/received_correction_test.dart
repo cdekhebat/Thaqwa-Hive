@@ -374,6 +374,10 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('History options'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('All records, including undated'));
+      await tester.pumpAndSettle();
       expect(find.byTooltip('Quantity adjusted'), findsWidgets);
       await tester.ensureVisible(find.text('Adjusted'));
       await tester.tap(find.text('Adjusted'));

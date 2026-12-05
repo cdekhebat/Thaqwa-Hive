@@ -3,6 +3,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../models/app_user.dart';
 import '../models/branch_order.dart';
+import '../models/history_page.dart';
 import '../models/cart_line.dart';
 import '../models/order_item_line.dart';
 import 'workflow_service.dart';
@@ -11,7 +12,49 @@ class OrderService {
   OrderService(this._db);
 
   final FirebaseFirestore _db;
+  FirebaseFirestore get database => _db;
   String newOrderId() => _db.collection('branch_orders').doc().id;
+
+  Future<BranchOrder?> branchOrder(String branchId, String orderId) async {
+    final doc = await _db.collection('branch_orders').doc(orderId).get();
+    final data = doc.data();
+    if (data == null || data['branch_id'] != branchId) return null;
+    return BranchOrder.fromMap(doc.id, data);
+  }
+
+  Stream<List<BranchOrder>> verifiedBranchOrders(String branchId) => _db
+      .collection('branch_orders')
+      .where('branch_id', isEqualTo: branchId)
+      .where('status', isEqualTo: 'verified')
+      .snapshots()
+      .map(
+        (snapshot) => snapshot.docs
+            .map((doc) => BranchOrder.fromMap(doc.id, doc.data()))
+            .toList(),
+      );
+
+  Future<HistoryPage<BranchOrder>> branchOrderPage(
+    String branchId, {
+    DocumentSnapshot<Map<String, dynamic>>? after,
+    int pageSize = 50,
+    String? date,
+  }) async {
+    Query<Map<String, dynamic>> query = _db
+        .collection('branch_orders')
+        .where('branch_id', isEqualTo: branchId);
+    if (date != null) query = query.where('date', isEqualTo: date);
+    query = query.orderBy('date', descending: true);
+    if (after != null) query = query.startAfterDocument(after);
+    final docs = (await query.limit(pageSize + 1).get()).docs;
+    final page = docs.take(pageSize).toList();
+    return HistoryPage(
+      items: page
+          .map((doc) => BranchOrder.fromMap(doc.id, doc.data()))
+          .toList(),
+      cursor: page.isEmpty ? after : page.last,
+      hasMore: docs.length > pageSize,
+    );
+  }
 
   Stream<List<BranchOrder>> branchOrders(String branchId) {
     return _db
@@ -108,7 +151,7 @@ class OrderService {
   }) async {
     if (lines.isEmpty ||
         lines.length > 200 ||
-        lines.any((line) => line.qty <= 0)) {
+        lines.any((line) => !line.qty.isFinite || line.qty <= 0)) {
       throw StateError(
         'Choose between 1 and 200 items with positive quantities.',
       );

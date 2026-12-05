@@ -1096,6 +1096,9 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    await tester.tap(find.text('All dates'));
+    await tester.pumpAndSettle();
+
     expect(find.text('Submitted'), findsOneWidget);
     expect(find.text('Verified'), findsOneWidget);
 
@@ -2577,8 +2580,28 @@ void main() {
         },
         'total_sales': 100,
       };
+      await expectLater(
+        service.confirmShift(sv, '2026-09-19', 1, {}),
+        throwsStateError,
+      );
+      for (var i = 0; i < 3; i++) {
+        final name = ['Morning', 'Afternoon', 'Night'][i];
+        await service.confirmShift(
+          sv,
+          '2026-09-19',
+          i,
+          (payload['shifts'] as Map<String, dynamic>)[name]
+              as Map<String, dynamic>,
+        );
+        final draft = await service.loadDraft(sv, '2026-09-19');
+        expect(draft!['stage'], i + 1);
+      }
       final id = await service.save(sv, payload);
       expect(id, 'b1_2026-09-19');
+      expect(
+        (await service.loadDraft(sv, '2026-09-19'))!['status'],
+        'submitted',
+      );
       await expectLater(service.save(sv, payload), throwsStateError);
     },
   );
